@@ -3,6 +3,7 @@
 import random
 from datetime import timedelta
 
+from app.gateways.failure_reasons import GATEWAY_ERROR, INELIGIBLE
 from app.gateways.gateway import normalize_payment_method
 from config.simulation_config import SEED
 
@@ -54,11 +55,11 @@ class GatewaySimulator:
                 self.gateway.gateway_id,
                 amount,
                 payment_method,
-                failure_reason="Gateway does not support this payment method or amount.",
+                failure_reason=INELIGIBLE,
             )
 
         final_status = "success" if self._rng.random() < self.gateway.success_rate else "failed"
-        final_reason = None if final_status == "success" else "Payment declined by gateway."
+        final_reason = None if final_status == "success" else GATEWAY_ERROR
 
         is_upi = normalize_payment_method(payment_method) == "UPI"
         if (self.pending_probability and is_upi
