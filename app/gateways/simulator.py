@@ -43,20 +43,18 @@ class GatewaySimulator:
     def process_payment(self, payment_method, amount):
         """Start a payment and return its current result.
 
-        A pending result contains a transaction_id. Its final outcome is kept
-        private until the simulated clock reaches its resolution time.
+        Every result has the same keys. A pending result contains a
+        transaction_id. Its final outcome is kept private until the simulated
+        clock reaches its resolution time.
         """
-        base_result = {
-            "gateway_id": self.gateway.gateway_id,
-            "amount": amount,
-            "payment_method": payment_method,
-        }
         if not self.gateway.supports_transaction(payment_method, amount):
-            return {
-                **base_result,
-                "status": "failed",
-                "failure_reason": "Gateway does not support this payment method or amount.",
-            }
+            return self._result(
+                "failed",
+                self.gateway.gateway_id,
+                amount,
+                payment_method,
+                failure_reason="Gateway does not support this payment method or amount.",
+            )
 
         final_status = "success" if self._rng.random() < self.gateway.success_rate else "failed"
         final_reason = None if final_status == "success" else "Payment declined by gateway."
@@ -67,17 +65,26 @@ class GatewaySimulator:
             transaction_id = f"txn_{self._rng.getrandbits(64):016x}"
             resolves_at = self.clock.now() + timedelta(seconds=self.pending_delay_seconds)
             self._pending_payments[transaction_id] = {
-                **base_result,
-                "status": "pending",
-                "failure_reason": None,
-                "transaction_id": transaction_id,
-                "resolves_at": resolves_at,
+                **self._result(
+                    "pending",
+                    self.gateway.gateway_id,
+                    amount,
+                    payment_method,
+                    transaction_id=transaction_id,
+                    resolves_at=resolves_at,
+                ),
                 "_final_status": final_status,
                 "_final_failure_reason": final_reason,
             }
             return self._public_result(self._pending_payments[transaction_id])
 
-        return {**base_result, "status": final_status, "failure_reason": final_reason}
+        return self._result(
+            final_status,
+            self.gateway.gateway_id,
+            amount,
+            payment_method,
+            failure_reason=final_reason,
+        )
 
     def check_payment_status(self, transaction_id):
         """Return the latest result for a pending transaction, resolving it if due."""
@@ -99,6 +106,27 @@ class GatewaySimulator:
             if payment["status"] == "pending" and self.clock.now() >= payment["resolves_at"]
         ]
         return [self.check_payment_status(transaction_id) for transaction_id in due_ids]
+
+    @staticmethod
+    def _result(
+        status,
+        gateway_id,
+        amount,
+        payment_method,
+        failure_reason=None,
+        transaction_id=None,
+        resolves_at=None,
+    ):
+        """Build a payment result with the complete, consistent set of keys."""
+        return {
+            "status": status,
+            "gateway_id": gateway_id,
+            "amount": amount,
+            "payment_method": payment_method,
+            "failure_reason": failure_reason,
+            "transaction_id": transaction_id,
+            "resolves_at": resolves_at,
+        }
 
     @staticmethod
     def _public_result(payment):
