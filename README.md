@@ -78,6 +78,14 @@ adaptive-payment-routing/
    python app\main.py
    ```
 
+## How to run tests
+
+From the project root (with the virtual environment available):
+
+```powershell
+venv\Scripts\python.exe -m unittest discover -s tests -v
+```
+
 ## Notes
 
 - The `venv/` directory is for local development and is excluded from version control.
