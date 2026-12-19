@@ -5,8 +5,17 @@ in one central place. The values are illustrative/simulated only and are NOT
 real payment-provider statistics.
 """
 
+from datetime import datetime
+
 from app.gateways.gateway import Gateway
 from app.gateways.simulator import GatewaySimulator
+from app.simulation.clock import SimulatedClock
+
+
+# Shared clock lets delayed outcomes resolve in deterministic simulated time.
+SIMULATED_CLOCK = SimulatedClock(datetime(2025, 1, 1))
+PENDING_PROBABILITY = 0.10
+PENDING_DELAY_SECONDS = 30
 
 
 # ---------------------------------------------------------------------------
@@ -92,11 +101,11 @@ GATEWAYS_BY_ID = {gateway.gateway_id: gateway for gateway in GATEWAYS}
 # Simulator instances (one per gateway)
 # ---------------------------------------------------------------------------
 # Each simulator wraps one gateway and can simulate processing a payment.
-gw_a_simulator = GatewaySimulator(gw_a)
-gw_b_simulator = GatewaySimulator(gw_b)
-gw_c_simulator = GatewaySimulator(gw_c)
-gw_d_simulator = GatewaySimulator(gw_d)
-gw_e_simulator = GatewaySimulator(gw_e)
+gw_a_simulator = GatewaySimulator(gw_a, SIMULATED_CLOCK, PENDING_PROBABILITY, PENDING_DELAY_SECONDS)
+gw_b_simulator = GatewaySimulator(gw_b, SIMULATED_CLOCK, PENDING_PROBABILITY, PENDING_DELAY_SECONDS)
+gw_c_simulator = GatewaySimulator(gw_c, SIMULATED_CLOCK, PENDING_PROBABILITY, PENDING_DELAY_SECONDS)
+gw_d_simulator = GatewaySimulator(gw_d, SIMULATED_CLOCK, PENDING_PROBABILITY, PENDING_DELAY_SECONDS)
+gw_e_simulator = GatewaySimulator(gw_e, SIMULATED_CLOCK, PENDING_PROBABILITY, PENDING_DELAY_SECONDS)
 
 # A list of all simulators, in the same order as GATEWAYS.
 SIMULATORS = [

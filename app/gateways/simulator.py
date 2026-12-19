@@ -1,52 +1,102 @@
-"""Gateway simulation logic.
-
-This module simulates payment processing outcomes for a gateway.
-"""
+"""Gateway payment simulation, including delayed payment results."""
 
 import random
+import uuid
+from datetime import timedelta
 
 
 class GatewaySimulator:
-    """Simulates processing payments through a single gateway."""
+    """Simulates payment attempts and tracks results that are still pending.
 
-    def __init__(self, gateway):
-        """Create a simulator for a specific Gateway object."""
-        # Store the gateway this simulator will use.
+    Pending results are optional so existing callers retain immediate outcomes.
+    Supply a simulated clock and a positive pending probability to enable them.
+    """
+
+    def __init__(
+        self,
+        gateway,
+        clock=None,
+        pending_probability=0.0,
+        pending_delay_seconds=30,
+    ):
+        if not isinstance(pending_probability, (int, float)):
+            raise TypeError("pending_probability must be a number.")
+        if not 0 <= pending_probability <= 1:
+            raise ValueError("pending_probability must be between 0 and 1.")
+        if not isinstance(pending_delay_seconds, (int, float)):
+            raise TypeError("pending_delay_seconds must be a number.")
+        if pending_delay_seconds <= 0:
+            raise ValueError("pending_delay_seconds must be greater than 0.")
+        if pending_probability > 0 and clock is None:
+            raise ValueError("A simulated clock is required when pending results are enabled.")
+
         self.gateway = gateway
+        self.clock = clock
+        self.pending_probability = float(pending_probability)
+        self.pending_delay_seconds = float(pending_delay_seconds)
+        self._pending_payments = {}
 
     def process_payment(self, payment_method, amount):
-        """Simulate a payment attempt through the gateway.
+        """Start a payment and return its current result.
 
-        Returns a dictionary with the transaction result.
+        A pending result contains a transaction_id. Its final outcome is kept
+        private until the simulated clock reaches its resolution time.
         """
-        # First, check if the gateway can handle this payment method and amount.
-        if not self.gateway.supports_transaction(payment_method, amount):
-            return {
-                "status": "failed",
-                "gateway_id": self.gateway.gateway_id,
-                "amount": amount,
-                "payment_method": payment_method,
-                "failure_reason": "Gateway does not support this payment method or amount.",
-            }
-
-        # The transaction is eligible, so simulate success or failure.
-        # random.random() gives a number between 0.0 and 1.0.
-        # If that number is less than the success_rate, we count it as a success.
-        random_value = random.random()
-        if random_value < self.gateway.success_rate:
-            return {
-                "status": "success",
-                "gateway_id": self.gateway.gateway_id,
-                "amount": amount,
-                "payment_method": payment_method,
-                "failure_reason": None,
-            }
-
-        # Otherwise, the simulated payment failed.
-        return {
-            "status": "failed",
+        base_result = {
             "gateway_id": self.gateway.gateway_id,
             "amount": amount,
             "payment_method": payment_method,
-            "failure_reason": "Payment declined by gateway.",
         }
+        if not self.gateway.supports_transaction(payment_method, amount):
+            return {
+                **base_result,
+                "status": "failed",
+                "failure_reason": "Gateway does not support this payment method or amount.",
+            }
+
+        final_status = "success" if random.random() < self.gateway.success_rate else "failed"
+        final_reason = None if final_status == "success" else "Payment declined by gateway."
+
+        is_upi = isinstance(payment_method, str) and payment_method.upper() == "UPI"
+        if (self.pending_probability and is_upi
+                and random.random() < self.pending_probability):
+            transaction_id = str(uuid.uuid4())
+            resolves_at = self.clock.now() + timedelta(seconds=self.pending_delay_seconds)
+            self._pending_payments[transaction_id] = {
+                **base_result,
+                "status": "pending",
+                "failure_reason": None,
+                "transaction_id": transaction_id,
+                "resolves_at": resolves_at,
+                "_final_status": final_status,
+                "_final_failure_reason": final_reason,
+            }
+            return self._public_result(self._pending_payments[transaction_id])
+
+        return {**base_result, "status": final_status, "failure_reason": final_reason}
+
+    def check_payment_status(self, transaction_id):
+        """Return the latest result for a pending transaction, resolving it if due."""
+        payment = self._pending_payments.get(transaction_id)
+        if payment is None:
+            raise KeyError(f"Unknown pending transaction: {transaction_id}")
+
+        if payment["status"] == "pending" and self.clock.now() >= payment["resolves_at"]:
+            payment["status"] = payment.pop("_final_status")
+            payment["failure_reason"] = payment.pop("_final_failure_reason")
+
+        return self._public_result(payment)
+
+    def resolve_due_payments(self):
+        """Resolve and return all pending payments whose delay has elapsed."""
+        due_ids = [
+            transaction_id
+            for transaction_id, payment in self._pending_payments.items()
+            if payment["status"] == "pending" and self.clock.now() >= payment["resolves_at"]
+        ]
+        return [self.check_payment_status(transaction_id) for transaction_id in due_ids]
+
+    @staticmethod
+    def _public_result(payment):
+        """Copy externally visible fields without exposing the scheduled outcome."""
+        return {key: value for key, value in payment.items() if not key.startswith("_")}
