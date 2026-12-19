@@ -1,8 +1,9 @@
 """Gateway payment simulation, including delayed payment results."""
 
 import random
-import uuid
 from datetime import timedelta
+
+from config.simulation_config import SEED
 
 
 class GatewaySimulator:
@@ -18,6 +19,7 @@ class GatewaySimulator:
         clock=None,
         pending_probability=0.0,
         pending_delay_seconds=30,
+        seed=SEED,
     ):
         if not isinstance(pending_probability, (int, float)):
             raise TypeError("pending_probability must be a number.")
@@ -34,6 +36,8 @@ class GatewaySimulator:
         self.clock = clock
         self.pending_probability = float(pending_probability)
         self.pending_delay_seconds = float(pending_delay_seconds)
+        # Each simulator has its own seeded RNG so runs are reproducible.
+        self._rng = random.Random(seed)
         self._pending_payments = {}
 
     def process_payment(self, payment_method, amount):
@@ -54,13 +58,13 @@ class GatewaySimulator:
                 "failure_reason": "Gateway does not support this payment method or amount.",
             }
 
-        final_status = "success" if random.random() < self.gateway.success_rate else "failed"
+        final_status = "success" if self._rng.random() < self.gateway.success_rate else "failed"
         final_reason = None if final_status == "success" else "Payment declined by gateway."
 
         is_upi = isinstance(payment_method, str) and payment_method.upper() == "UPI"
         if (self.pending_probability and is_upi
-                and random.random() < self.pending_probability):
-            transaction_id = str(uuid.uuid4())
+                and self._rng.random() < self.pending_probability):
+            transaction_id = f"txn_{self._rng.getrandbits(64):016x}"
             resolves_at = self.clock.now() + timedelta(seconds=self.pending_delay_seconds)
             self._pending_payments[transaction_id] = {
                 **base_result,
