@@ -49,19 +49,22 @@ class GatewaySimulator:
         transaction_id. Its final outcome is kept private until the simulated
         clock reaches its resolution time.
         """
-        if not self.gateway.supports_transaction(payment_method, amount):
+        # Use the canonical method name everywhere so results can be grouped reliably.
+        canonical_method = normalize_payment_method(payment_method)
+
+        if not self.gateway.supports_transaction(canonical_method, amount):
             return self._result(
                 "failed",
                 self.gateway.gateway_id,
                 amount,
-                payment_method,
+                canonical_method,
                 failure_reason=INELIGIBLE,
             )
 
         final_status = "success" if self._rng.random() < self.gateway.success_rate else "failed"
         final_reason = None if final_status == "success" else GATEWAY_ERROR
 
-        is_upi = normalize_payment_method(payment_method) == "UPI"
+        is_upi = canonical_method == "UPI"
         if (self.pending_probability and is_upi
                 and self._rng.random() < self.pending_probability):
             transaction_id = f"txn_{self._rng.getrandbits(64):016x}"
@@ -71,7 +74,7 @@ class GatewaySimulator:
                     "pending",
                     self.gateway.gateway_id,
                     amount,
-                    payment_method,
+                    canonical_method,
                     transaction_id=transaction_id,
                     resolves_at=resolves_at,
                 ),
@@ -84,7 +87,7 @@ class GatewaySimulator:
             final_status,
             self.gateway.gateway_id,
             amount,
-            payment_method,
+            canonical_method,
             failure_reason=final_reason,
         )
 
