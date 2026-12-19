@@ -3,6 +3,25 @@
 This module defines the Gateway class used to represent a payment gateway.
 """
 
+# Canonical payment method names, keyed by their normalized (lowercase) form.
+PAYMENT_METHOD_NAMES = {
+    "upi": "UPI",
+    "cards": "Cards",
+    "net banking": "Net Banking",
+}
+
+
+def normalize_payment_method(method):
+    """Return the canonical payment method name.
+
+    Matching is case-insensitive and ignores surrounding whitespace. Unknown
+    methods are returned stripped but otherwise unchanged.
+    """
+    if not isinstance(method, str):
+        return method
+    cleaned = " ".join(method.strip().lower().split())
+    return PAYMENT_METHOD_NAMES.get(cleaned, method.strip())
+
 
 class Gateway:
     """Represents a single payment gateway and its basic properties."""
@@ -51,7 +70,8 @@ class Gateway:
         Returns True when the payment method is supported and the amount is
         within the gateway's allowed range. Otherwise returns False.
         """
-        method_is_supported = payment_method in self.supported_payment_methods
+        method = normalize_payment_method(payment_method)
+        method_is_supported = method in self.supported_payment_methods
         amount_is_allowed = (
             self.min_transaction_amount <= amount <= self.max_transaction_amount
         )

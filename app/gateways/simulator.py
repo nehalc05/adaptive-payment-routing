@@ -3,6 +3,7 @@
 import random
 from datetime import timedelta
 
+from app.gateways.gateway import normalize_payment_method
 from config.simulation_config import SEED
 
 
@@ -59,7 +60,7 @@ class GatewaySimulator:
         final_status = "success" if self._rng.random() < self.gateway.success_rate else "failed"
         final_reason = None if final_status == "success" else "Payment declined by gateway."
 
-        is_upi = isinstance(payment_method, str) and payment_method.upper() == "UPI"
+        is_upi = normalize_payment_method(payment_method) == "UPI"
         if (self.pending_probability and is_upi
                 and self._rng.random() < self.pending_probability):
             transaction_id = f"txn_{self._rng.getrandbits(64):016x}"
