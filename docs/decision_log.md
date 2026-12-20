@@ -30,8 +30,8 @@ Short records of decisions made while building the Adaptive Payment Routing Syst
 ## 5. Failure reason labels
 
 - **Labels:** `INSUFFICIENT_FUNDS`, `WRONG_UPI_PIN`, `GATEWAY_ERROR`, `TIMEOUT`, `INELIGIBLE` (in `app/gateways/failure_reasons.py`).
-- **Produced today:** `GATEWAY_ERROR` and `INELIGIBLE`.
-- **Not yet produced:** `INSUFFICIENT_FUNDS`, `WRONG_UPI_PIN`, `TIMEOUT` (reserved for later phases).
+- **Produced today:** all five. `INSUFFICIENT_FUNDS` and `WRONG_UPI_PIN` come from customer-failure probabilities (3% and 2%; the PIN one only for UPI), `GATEWAY_ERROR` from gateway declines or a `GATEWAY_ERROR` outage, `TIMEOUT` from latency over the threshold or a `TIMEOUT` outage, and `INELIGIBLE` from unsupported method/amount.
+- **Not yet produced:** none.
 - **Categories:** `CUSTOMER` (`INSUFFICIENT_FUNDS`, `WRONG_UPI_PIN`), `GATEWAY` (`GATEWAY_ERROR`), `UNKNOWN_OUTCOME` (`TIMEOUT`), `INELIGIBLE` (rejected before sending). `failure_category(reason)` returns the category, or `None` when there is no reason.
 
 ## 6. Shared module-level simulators
