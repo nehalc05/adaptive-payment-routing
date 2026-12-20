@@ -53,6 +53,7 @@ class GatewaySimulator:
         insufficient_funds_probability=CUSTOMER_INSUFFICIENT_FUNDS_PROBABILITY,
         wrong_upi_pin_probability=CUSTOMER_WRONG_UPI_PIN_PROBABILITY,
         timeout_verify_delay_seconds=TIMEOUT_VERIFY_DELAY_SECONDS,
+        schedule=None,
     ):
         if not isinstance(pending_probability, (int, float)):
             raise TypeError("pending_probability must be a number.")
@@ -96,6 +97,8 @@ class GatewaySimulator:
             raise TypeError("timeout_verify_delay_seconds must be a number.")
         if timeout_verify_delay_seconds <= 0:
             raise ValueError("timeout_verify_delay_seconds must be greater than 0.")
+        if schedule is not None and clock is None:
+            raise ValueError("A simulated clock is required when a schedule is provided.")
 
         self.gateway = gateway
         self.clock = clock
@@ -110,6 +113,7 @@ class GatewaySimulator:
         self.insufficient_funds_probability = float(insufficient_funds_probability)
         self.wrong_upi_pin_probability = float(wrong_upi_pin_probability)
         self.timeout_verify_delay_seconds = float(timeout_verify_delay_seconds)
+        self.schedule = schedule
         # Each simulator has its own seeded RNG so runs are reproducible.
         self._rng = random.Random(seed)
         self._pending_payments = {}
@@ -121,6 +125,10 @@ class GatewaySimulator:
         transaction_id. Its final outcome is kept private until the simulated
         clock reaches its resolution time.
         """
+        # Apply any scheduled performance changes that are due.
+        if self.schedule is not None:
+            self.schedule.apply_due(self.clock.now())
+
         # Use the canonical method name everywhere so results can be grouped reliably.
         canonical_method = normalize_payment_method(payment_method)
 
