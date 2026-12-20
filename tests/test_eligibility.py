@@ -49,14 +49,24 @@ class EligibilityTests(unittest.TestCase):
 
     def test_eligible_payment_succeeds_when_success_rate_is_one(self):
         gateway = Gateway("TEST_OK", "Always OK", 1.0, 100, 1.0, ["UPI"], 10, 1000)
-        simulator = GatewaySimulator(gateway, self.clock, seed=1)
+        # Guaranteed outcome: no latency spike and a timeout threshold far above
+        # any sampled latency.
+        simulator = GatewaySimulator(
+            gateway, self.clock, seed=1,
+            latency_spike_probability=0, timeout_threshold_ms=100000,
+        )
         result = simulator.process_payment("UPI", 100)
         self.assertEqual(result["status"], SUCCESS)
         self.assertIsNone(result["failure_reason"])
 
     def test_eligible_payment_fails_when_success_rate_is_zero(self):
         gateway = Gateway("TEST_FAIL", "Always Fail", 0.0, 100, 1.0, ["UPI"], 10, 1000)
-        simulator = GatewaySimulator(gateway, self.clock, seed=1)
+        # Guaranteed outcome: no latency spike and a timeout threshold far above
+        # any sampled latency.
+        simulator = GatewaySimulator(
+            gateway, self.clock, seed=1,
+            latency_spike_probability=0, timeout_threshold_ms=100000,
+        )
         result = simulator.process_payment("UPI", 100)
         self.assertEqual(result["status"], FAILED)
         self.assertEqual(result["failure_reason"], GATEWAY_ERROR)

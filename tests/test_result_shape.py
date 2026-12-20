@@ -16,8 +16,11 @@ EXPECTED_KEYS = {
     "amount",
     "payment_method",
     "failure_reason",
+    "failure_category",
     "transaction_id",
     "resolves_at",
+    "latency_ms",
+    "transaction_fee",
 }
 
 
@@ -47,14 +50,24 @@ class ResultShapeTests(unittest.TestCase):
 
     def test_immediate_success_result_shape(self):
         gateway = Gateway("TEST_OK", "Always OK", 1.0, 100, 1.0, ["UPI"], 10, 1000)
-        simulator = GatewaySimulator(gateway, self.clock, seed=1)
+        # Guaranteed outcome: no latency spike and a timeout threshold far above
+        # any sampled latency.
+        simulator = GatewaySimulator(
+            gateway, self.clock, seed=1,
+            latency_spike_probability=0, timeout_threshold_ms=100000,
+        )
         result = simulator.process_payment("UPI", 100)
         self.assertEqual(result["status"], SUCCESS)
         self.assert_shape(result)
 
     def test_immediate_failure_result_shape(self):
         gateway = Gateway("TEST_FAIL", "Always Fail", 0.0, 100, 1.0, ["UPI"], 10, 1000)
-        simulator = GatewaySimulator(gateway, self.clock, seed=1)
+        # Guaranteed outcome: no latency spike and a timeout threshold far above
+        # any sampled latency.
+        simulator = GatewaySimulator(
+            gateway, self.clock, seed=1,
+            latency_spike_probability=0, timeout_threshold_ms=100000,
+        )
         result = simulator.process_payment("UPI", 100)
         self.assertEqual(result["status"], FAILED)
         self.assert_shape(result)

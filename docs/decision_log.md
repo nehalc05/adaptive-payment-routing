@@ -16,8 +16,9 @@ Short records of decisions made while building the Adaptive Payment Routing Syst
 
 ## 3. RNG draw order in the simulator
 
-- **Order:** the final-outcome draw happens first, then the pending draw (only for UPI).
-- **Note:** changing this order changes every seeded result. Keep it stable when comparing runs.
+- **Order (every eligible payment, whichever branch it takes):** `customer_roll`, `customer_type_roll`, `gateway_roll`, latency draw, `spike_roll`, `pending_roll`.
+- **Ineligible payments** consume no draws.
+- **Note:** this replaces the earlier "final outcome, then pending" order and **changes all seeded results**. Keep the order stable when comparing runs.
 
 ## 4. Pending payment settings
 
@@ -48,4 +49,13 @@ Short records of decisions made while building the Adaptive Payment Routing Syst
 
 - The README setup stage stays **"Phase 1 (completed)"**.
 - This work is labelled **"Phase 2 - Simulator completion"**.
+
+## 9. Transaction fee in results
+
+- `transaction_fee` equals the gateway fee only when the final status is `SUCCESS`; otherwise it is `0.0`.
+- Pending and `UNKNOWN` results show `0.0` until they resolve.
+
+## 10. Outage modes
+
+- An outage has a mode: `GATEWAY_ERROR` (default; fast failures) or `TIMEOUT` (slow, unknown outcomes; the hidden true outcome is `FAILED`).
 
