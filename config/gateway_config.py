@@ -10,6 +10,8 @@ from datetime import datetime
 from app.gateways.gateway import Gateway
 from app.gateways.simulator import GatewaySimulator
 from app.simulation.clock import SimulatedClock
+from app.simulation.seeds import derive_seed
+from config.simulation_config import SEED
 
 
 # Shared clock lets delayed outcomes resolve in deterministic simulated time.
@@ -19,102 +21,114 @@ PENDING_DELAY_SECONDS = 30
 
 
 # ---------------------------------------------------------------------------
-# Gateway configurations (simulated values)
+# Gateway specifications (simulated values)
 # ---------------------------------------------------------------------------
-# Each Gateway(...) below creates one simulated payment gateway.
-# The arguments are passed in the same order as the Gateway class expects:
-#   gateway_id, gateway_name, success_rate, average_latency, transaction_fee,
-#   supported_payment_methods, min_transaction_amount, max_transaction_amount
+# All gateway numbers live here. The Gateway objects below and the worlds
+# created by build_world() are both built from this one list.
+GATEWAY_SPECS = [
+    {
+        "gateway_id": "GW_A",
+        "gateway_name": "Gateway A",
+        "success_rate": 0.95,       # simulated
+        "average_latency": 500,     # milliseconds, simulated
+        "transaction_fee": 2.00,    # INR, simulated
+        "supported_payment_methods": ["UPI", "Cards", "Net Banking"],
+        "min_transaction_amount": 10,       # INR
+        "max_transaction_amount": 100000,   # INR
+    },
+    {
+        "gateway_id": "GW_B",
+        "gateway_name": "Gateway B",
+        "success_rate": 0.90,
+        "average_latency": 300,
+        "transaction_fee": 2.50,
+        "supported_payment_methods": ["UPI", "Cards"],
+        "min_transaction_amount": 1,
+        "max_transaction_amount": 200000,
+    },
+    {
+        "gateway_id": "GW_C",
+        "gateway_name": "Gateway C",
+        "success_rate": 0.85,
+        "average_latency": 700,
+        "transaction_fee": 1.50,
+        "supported_payment_methods": ["Cards", "Net Banking"],
+        "min_transaction_amount": 100,
+        "max_transaction_amount": 500000,
+    },
+    {
+        "gateway_id": "GW_D",
+        "gateway_name": "Gateway D",
+        "success_rate": 0.92,
+        "average_latency": 450,
+        "transaction_fee": 2.20,
+        "supported_payment_methods": ["UPI", "Net Banking"],
+        "min_transaction_amount": 10,
+        "max_transaction_amount": 100000,
+    },
+    {
+        "gateway_id": "GW_E",
+        "gateway_name": "Gateway E",
+        "success_rate": 0.88,
+        "average_latency": 250,
+        "transaction_fee": 1.80,
+        "supported_payment_methods": ["UPI", "Cards"],
+        "min_transaction_amount": 50,
+        "max_transaction_amount": 300000,
+    },
+]
 
-# GW_A: high success rate, higher latency, supports all three methods.
-gw_a = Gateway(
-    "GW_A",
-    "Gateway A",
-    0.95,  # success rate (95%), simulated
-    500,   # average latency in milliseconds (simulated)
-    2.00,  # transaction fee in INR (simulated)
-    ["UPI", "Cards", "Net Banking"],  # supported payment methods
-    10,       # minimum transaction amount (INR)
-    100000,   # maximum transaction amount (INR)
-)
 
-# GW_B: good success rate, lower latency, no Net Banking support.
-gw_b = Gateway(
-    "GW_B",
-    "Gateway B",
-    0.90,  # success rate (90%), simulated
-    300,   # average latency in milliseconds (simulated)
-    2.50,  # transaction fee in INR (simulated)
-    ["UPI", "Cards"],
-    1,        # minimum transaction amount (INR)
-    200000,   # maximum transaction amount (INR)
-)
-
-# GW_C: lower success rate, highest latency, no UPI support, higher minimum.
-gw_c = Gateway(
-    "GW_C",
-    "Gateway C",
-    0.85,  # success rate (85%), simulated
-    700,   # average latency in milliseconds (simulated)
-    1.50,  # transaction fee in INR (simulated)
-    ["Cards", "Net Banking"],
-    100,      # minimum transaction amount (INR)
-    500000,   # maximum transaction amount (INR)
-)
-
-# GW_D: balanced profile, supports UPI and Net Banking (no Cards).
-gw_d = Gateway(
-    "GW_D",
-    "Gateway D",
-    0.92,  # success rate (92%), simulated
-    450,   # average latency in milliseconds (simulated)
-    2.20,  # transaction fee in INR (simulated)
-    ["UPI", "Net Banking"],
-    10,       # minimum transaction amount (INR)
-    100000,   # maximum transaction amount (INR)
-)
-
-# GW_E: fastest latency, lower fee, supports UPI and Cards, higher minimum.
-gw_e = Gateway(
-    "GW_E",
-    "Gateway E",
-    0.88,  # success rate (88%), simulated
-    250,   # average latency in milliseconds (simulated)
-    1.80,  # transaction fee in INR (simulated)
-    ["UPI", "Cards"],
-    50,       # minimum transaction amount (INR)
-    300000,   # maximum transaction amount (INR)
-)
+def make_gateway(spec):
+    """Create a fresh Gateway from one spec entry."""
+    return Gateway(
+        spec["gateway_id"],
+        spec["gateway_name"],
+        spec["success_rate"],
+        spec["average_latency"],
+        spec["transaction_fee"],
+        list(spec["supported_payment_methods"]),
+        spec["min_transaction_amount"],
+        spec["max_transaction_amount"],
+    )
 
 
 # ---------------------------------------------------------------------------
-# Central collections (simple way to access all gateways)
+# Gateway objects (built from the specs)
 # ---------------------------------------------------------------------------
-# A list of all gateway objects, useful when we need to loop over them.
-GATEWAYS = [gw_a, gw_b, gw_c, gw_d, gw_e]
+GATEWAYS = [make_gateway(spec) for spec in GATEWAY_SPECS]
+
+# Named shortcuts kept for existing callers.
+gw_a = GATEWAYS[0]
+gw_b = GATEWAYS[1]
+gw_c = GATEWAYS[2]
+gw_d = GATEWAYS[3]
+gw_e = GATEWAYS[4]
 
 # A dictionary for quick lookup by gateway_id (e.g., "GW_A").
 GATEWAYS_BY_ID = {gateway.gateway_id: gateway for gateway in GATEWAYS}
 
 
 # ---------------------------------------------------------------------------
-# Simulator instances (one per gateway)
+# Simulator instances (one per gateway, each with its own derived seed)
 # ---------------------------------------------------------------------------
-# Each simulator wraps one gateway and can simulate processing a payment.
-gw_a_simulator = GatewaySimulator(gw_a, SIMULATED_CLOCK, PENDING_PROBABILITY, PENDING_DELAY_SECONDS)
-gw_b_simulator = GatewaySimulator(gw_b, SIMULATED_CLOCK, PENDING_PROBABILITY, PENDING_DELAY_SECONDS)
-gw_c_simulator = GatewaySimulator(gw_c, SIMULATED_CLOCK, PENDING_PROBABILITY, PENDING_DELAY_SECONDS)
-gw_d_simulator = GatewaySimulator(gw_d, SIMULATED_CLOCK, PENDING_PROBABILITY, PENDING_DELAY_SECONDS)
-gw_e_simulator = GatewaySimulator(gw_e, SIMULATED_CLOCK, PENDING_PROBABILITY, PENDING_DELAY_SECONDS)
-
-# A list of all simulators, in the same order as GATEWAYS.
 SIMULATORS = [
-    gw_a_simulator,
-    gw_b_simulator,
-    gw_c_simulator,
-    gw_d_simulator,
-    gw_e_simulator,
+    GatewaySimulator(
+        gateway,
+        SIMULATED_CLOCK,
+        PENDING_PROBABILITY,
+        PENDING_DELAY_SECONDS,
+        seed=derive_seed(SEED, gateway.gateway_id),
+    )
+    for gateway in GATEWAYS
 ]
+
+# Named shortcuts kept for existing callers.
+gw_a_simulator = SIMULATORS[0]
+gw_b_simulator = SIMULATORS[1]
+gw_c_simulator = SIMULATORS[2]
+gw_d_simulator = SIMULATORS[3]
+gw_e_simulator = SIMULATORS[4]
 
 # A dictionary for quick lookup by gateway_id.
 SIMULATORS_BY_ID = {sim.gateway.gateway_id: sim for sim in SIMULATORS}

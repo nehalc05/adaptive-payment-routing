@@ -4,6 +4,7 @@ import unittest
 from datetime import datetime
 
 from app.gateways.gateway import Gateway
+from app.gateways.payment_status import FAILED, PENDING, SUCCESS
 from app.gateways.simulator import GatewaySimulator
 from app.simulation.clock import SimulatedClock
 from config.gateway_config import GATEWAYS_BY_ID
@@ -31,11 +32,13 @@ class PendingPaymentTests(unittest.TestCase):
             pending_probability=1.0,
             pending_delay_seconds=30,
             seed=42,
+            insufficient_funds_probability=0,
+            wrong_upi_pin_probability=0,
         )
 
     def test_upi_payment_is_pending(self):
         result = self.simulator.process_payment("UPI", 500)
-        self.assertEqual(result["status"], "pending")
+        self.assertEqual(result["status"], PENDING)
         self.assertIsNotNone(result["transaction_id"])
         self.assertIsNotNone(result["resolves_at"])
 
@@ -45,7 +48,7 @@ class PendingPaymentTests(unittest.TestCase):
 
         # Before the delay has passed, the payment is still pending.
         before = self.simulator.check_payment_status(transaction_id)
-        self.assertEqual(before["status"], "pending")
+        self.assertEqual(before["status"], PENDING)
 
         # Advance the simulated clock by the full delay.
         self.clock.advance(seconds=30)
@@ -60,7 +63,7 @@ class PendingPaymentTests(unittest.TestCase):
 
         # The status check now returns the final outcome.
         after = self.simulator.check_payment_status(transaction_id)
-        self.assertIn(after["status"], ("success", "failed"))
+        self.assertIn(after["status"], (SUCCESS, FAILED))
 
 
 if __name__ == "__main__":

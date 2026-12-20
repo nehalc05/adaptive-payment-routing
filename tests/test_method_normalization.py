@@ -5,6 +5,7 @@ from datetime import datetime
 
 from app.gateways.failure_reasons import INELIGIBLE
 from app.gateways.gateway import Gateway
+from app.gateways.payment_status import FAILED, PENDING, SUCCESS
 from app.gateways.simulator import GatewaySimulator
 from app.simulation.clock import SimulatedClock
 from config.gateway_config import GATEWAYS_BY_ID
@@ -43,17 +44,19 @@ class MethodNormalizationTests(unittest.TestCase):
             pending_probability=1.0,
             pending_delay_seconds=30,
             seed=1,
+            insufficient_funds_probability=0,
+            wrong_upi_pin_probability=0,
         )
 
         # Pending result entered as lowercase "upi".
         pending = simulator.process_payment("upi", 500)
-        self.assertEqual(pending["status"], "pending")
+        self.assertEqual(pending["status"], PENDING)
         self.assertEqual(pending["payment_method"], "UPI")
 
         # Resolved through check_payment_status.
         self.clock.advance(seconds=30)
         resolved = simulator.check_payment_status(pending["transaction_id"])
-        self.assertIn(resolved["status"], ("success", "failed"))
+        self.assertIn(resolved["status"], (SUCCESS, FAILED))
         self.assertEqual(resolved["payment_method"], "UPI")
 
         # Resolved through resolve_due_payments.
@@ -69,7 +72,7 @@ class MethodNormalizationTests(unittest.TestCase):
         simulator = GatewaySimulator(self.gateway, self.clock, seed=1)
         # "cards" is a supported method, but 5 is below GW_A's minimum of 10.
         result = simulator.process_payment("cards", 5)
-        self.assertEqual(result["status"], "failed")
+        self.assertEqual(result["status"], FAILED)
         self.assertEqual(result["failure_reason"], INELIGIBLE)
         self.assertEqual(result["payment_method"], "Cards")
 

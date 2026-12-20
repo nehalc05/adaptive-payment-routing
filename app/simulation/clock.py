@@ -28,6 +28,11 @@ class SimulatedClock:
         """Return the current simulated time."""
         return self._current_time
 
+    @property
+    def start_time(self):
+        """Return the original starting time (read-only)."""
+        return self._start_time
+
     def advance(self, seconds=0, minutes=0, hours=0):
         """Move the simulated time forward.
 

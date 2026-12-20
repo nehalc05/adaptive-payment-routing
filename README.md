@@ -2,35 +2,31 @@
 
 A simulation-based portfolio project that explores how to intelligently route payments to different gateways.
 
-The goal of the finished system is to choose a payment gateway based on signals such as:
+The finished system aims to choose a payment gateway based on signals such as success probability, transaction cost, latency and changing gateway performance, combining machine learning with multi-armed bandit techniques. Everything runs on **simulated gateways** - no real money and no payment credentials.
 
-- Success probability
-- Transaction cost
-- Latency
-- Changing gateway performance over time
+## Current stage
 
-The project will combine machine learning with multi-armed bandit techniques to adapt routing decisions as conditions change.
+- **Phase 1 - Initial setup (completed)**
+- **Phase 2 - Simulator completion (completed)**
 
-## Current development stage
+The next planned work is the baseline routers and benchmark harness described in the build plan.
 
-**Phase 1 – Initial setup (completed).**
+## What is implemented
 
-This repository currently contains only the basic project structure and placeholder files. No simulator, routing logic, API, database, or dashboard has been implemented yet.
+- **Gateway model** - each gateway has an ID, name, success rate, latency, fee, supported payment methods and a transaction amount range, with input validation.
+- **Simulated clock** - time is advanced manually; nothing uses wall-clock time.
+- **Payment simulation** - eligibility checks, randomized success/failure, latency sampling and transaction fees.
+- **Pending UPI payments** - a UPI payment can stay `PENDING` and resolve later in simulated time.
+- **Unknown outcomes** - a payment that times out becomes `UNKNOWN` and is verified later.
+- **Customer failures** - insufficient funds and wrong UPI PIN, independent of the gateway.
+- **Dynamic gateway performance** - per-method success rates, degradation, recovery and outages (`GATEWAY_ERROR` or `TIMEOUT`).
+- **Time-based schedule** - performance changes and outages applied automatically as the clock advances.
+- **Fresh worlds** - `build_world(seed)` creates fully isolated, reproducible simulation runs with per-gateway seeds.
+- **Demo** - `app/main.py` shows the simulator in action.
 
-## Planned features (future phases)
+## Planned (not implemented yet)
 
-These are planned for later and are **not implemented yet**:
-
-1. Three simulated payment gateways
-2. Different gateway success rates, latency, and transaction fees
-3. Payment method and transaction amount eligibility checks
-4. Simulated gateway failures and pending transactions
-5. Random, round-robin, and static routing baselines
-6. A machine learning success prediction model
-7. Thompson Sampling for adaptive gateway selection
-8. CUSUM for gateway performance change detection
-9. Idempotency keys and safe retry mechanisms
-10. FastAPI backend, SQLite database, and Streamlit dashboard
+Three baseline routers (random, round-robin, static), the ML success predictor, Thompson Sampling, CUSUM change detection, retry rules with idempotency, the FastAPI backend, SQLite storage and the Streamlit dashboard.
 
 ## Project structure
 
@@ -38,55 +34,103 @@ These are planned for later and are **not implemented yet**:
 adaptive-payment-routing/
 ├── app/
 │   ├── __init__.py
+│   ├── main.py                     # simulator demo (not a router)
 │   ├── gateways/
 │   │   ├── __init__.py
-│   │   ├── gateway.py
-│   │   └── simulator.py
-│   └── main.py
-├── tests/
-│   └── __init__.py
+│   │   ├── failure_reasons.py       # failure labels, categories, helper
+│   │   ├── gateway.py              # Gateway model + method normalization
+│   │   ├── payment_status.py       # PENDING / SUCCESS / FAILED / UNKNOWN
+│   │   ├── performance.py          # runtime performance, outages
+│   │   └── simulator.py            # payment processing
+│   └── simulation/
+│       ├── __init__.py
+│       ├── clock.py                # SimulatedClock
+│       ├── runner.py               # tick loop helpers
+│       ├── schedule.py             # time-based performance events
+│       ├── seeds.py                # stable seed derivation
+│       └── world.py                # World + build_world
 ├── config/
-├── data/
-├── requirements.txt
+│   ├── __init__.py
+│   ├── gateway_config.py           # GATEWAY_SPECS and shared objects
+│   └── simulation_config.py        # seed and simulation settings
+├── data/                           # placeholder for generated data
+├── docs/
+│   └── decision_log.md
+├── tests/                          # 12 test modules (unittest)
 ├── .gitignore
-└── README.md
+├── README.md
+└── requirements.txt                # intentionally empty
+```
+
+## The five simulated gateways
+
+All values are illustrative and simulated - not real payment-provider statistics.
+
+| ID | Name | Success rate | Latency | Fee (INR) | Methods | Amount range (INR) |
+|---|---|---|---|---|---|---|
+| GW_A | Gateway A | 0.95 | 500 ms | 2.00 | UPI, Cards, Net Banking | 10 - 100000 |
+| GW_B | Gateway B | 0.90 | 300 ms | 2.50 | UPI, Cards | 1 - 200000 |
+| GW_C | Gateway C | 0.85 | 700 ms | 1.50 | Cards, Net Banking | 100 - 500000 |
+| GW_D | Gateway D | 0.92 | 450 ms | 2.20 | UPI, Net Banking | 10 - 100000 |
+| GW_E | Gateway E | 0.88 | 250 ms | 1.80 | UPI, Cards | 50 - 300000 |
+
+## How the simulation works
+
+- **Simulated clock** - `SimulatedClock` starts at a fixed datetime. `advance()` moves it forward by seconds, minutes or hours; `reset()` returns to the start.
+- **Runtime performance** - `GatewayPerformance` tracks a gateway's *current* success rate and latency separately from its original configuration. It supports per-method rates, `degrade()`, `recover()`, outages and a full `reset()`.
+- **Outages** - `set_outage("GATEWAY_ERROR")` fails payments fast; `set_outage("TIMEOUT")` produces slow, unknown outcomes whose hidden result is a failure.
+- **Schedule** - `PerformanceSchedule` holds timestamped events (`degrade`, `recover`, `set_success_rate`, `start_outage`, `end_outage`), including gradual degradation, and applies them exactly once in time order.
+- **Worlds** - `build_world(seed)` creates new gateways, performances, simulators, clock and schedule. `World.advance()` moves time, applies events and resolves due payments; `World.reset()` rewinds everything.
+
+### Statuses
+
+| Status | Meaning |
+|---|---|
+| `PENDING` | UPI payment accepted; the outcome is not known yet and resolves later. |
+| `SUCCESS` | The payment completed. The gateway fee is charged. |
+| `FAILED` | The payment failed with a known reason. |
+| `UNKNOWN` | The gateway timed out; the customer may or may not have been charged. Resolves later to `SUCCESS` or `FAILED`. |
+
+### Failure reasons and categories
+
+| Reason | Category | Meaning |
+|---|---|---|
+| `INSUFFICIENT_FUNDS` | `CUSTOMER` | Simulated customer failure (default probability 3%). |
+| `WRONG_UPI_PIN` | `CUSTOMER` | Simulated UPI-only customer failure (default probability 2%). |
+| `GATEWAY_ERROR` | `GATEWAY` | Gateway decline, or a `GATEWAY_ERROR` outage. |
+| `TIMEOUT` | `UNKNOWN_OUTCOME` | Latency passed the timeout threshold, or a `TIMEOUT` outage. |
+| `INELIGIBLE` | `INELIGIBLE` | Method or amount not supported; rejected before sending. |
+
+`failure_category(reason)` returns the category, or `None` when there is no failure reason.
+
+### Pending and UNKNOWN resolution
+
+`PENDING` and `UNKNOWN` payments are stored privately with a `transaction_id` and a `resolves_at` time. `check_payment_status(id)` and `resolve_due_payments()` reveal the final status once the clock passes that time - exactly once, never twice.
+
+## Determinism and draw order
+
+- The base `SEED = 42` lives in `config/simulation_config.py`.
+- Each gateway gets its own seed from `derive_seed(seed, gateway_id)` (SHA-256, never Python's randomized `hash()`).
+- Each simulator owns a `random.Random(seed)`; transaction IDs are drawn from it too.
+- Every **eligible** payment consumes the same six draws in this fixed order: `customer_roll`, `customer_type_roll`, `gateway_roll`, latency draw, `spike_roll`, `pending_roll`. Ineligible payments consume no draws.
+- Changing the draw order changes every seeded result.
+
+## Running the tests and the demo
+
+From the project root, with the virtual environment:
+
+```powershell
+venv\Scripts\python.exe -m unittest discover -s tests -v
+venv\Scripts\python.exe -m app.main
 ```
 
 ## Requirements
 
 - Python 3.x
-- No third-party packages are required at this stage (`requirements.txt` is intentionally empty)
-
-## Getting started (Windows, VS Code)
-
-1. Open the `adaptive-payment-routing` folder in VS Code.
-2. Activate the virtual environment in the VS Code terminal:
-
-   ```powershell
-   .\venv\Scripts\Activate.ps1
-   ```
-
-   If PowerShell script execution is blocked, you can use:
-
-   ```cmd
-   .\venv\Scripts\activate.bat
-   ```
-
-3. Run a Python file from the project (example):
-
-   ```powershell
-   python app\main.py
-   ```
-
-## How to run tests
-
-From the project root (with the virtual environment available):
-
-```powershell
-venv\Scripts\python.exe -m unittest discover -s tests -v
-```
+- Standard library only; `requirements.txt` is intentionally empty.
 
 ## Notes
 
-- The `venv/` directory is for local development and is excluded from version control.
-- The `data/` and `config/` folders are placeholders for future phases.
+- `venv/` is local and excluded from version control.
+- `data/` is a placeholder for generated data.
+- See `docs/decision_log.md` for recorded design decisions.
