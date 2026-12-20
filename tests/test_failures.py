@@ -1,5 +1,6 @@
 """Tests for customer failures, timeouts and unknown outcomes."""
 
+import random
 import unittest
 from datetime import datetime
 
@@ -19,6 +20,18 @@ from app.gateways.performance import GatewayPerformance
 from app.gateways.simulator import GatewaySimulator
 from app.simulation.clock import SimulatedClock
 from config.gateway_config import GATEWAYS_BY_ID
+
+
+class CountingRandom(random.Random):
+    """A Random that counts how many .random() draws were taken."""
+
+    def __init__(self, seed):
+        super().__init__(seed)
+        self.random_calls = 0
+
+    def random(self):
+        self.random_calls += 1
+        return super().random()
 
 
 class FailureTests(unittest.TestCase):
@@ -134,6 +147,87 @@ class FailureTests(unittest.TestCase):
         # The status check keeps returning the same final result.
         again = simulator.check_payment_status(result["transaction_id"])
         self.assertEqual(again, first[0])
+
+    def test_customer_failure_wins_over_timeout(self):
+        performance = GatewayPerformance(self.gateway)
+        performance.update_average_latency(5000)  # every latency > threshold
+        simulator = self._simulator(
+            performance=performance,
+            insufficient_funds_probability=1.0,
+            timeout_threshold_ms=2000,
+        )
+
+        result = simulator.process_payment("UPI", 500)
+        self.assertEqual(result["status"], FAILED)
+        self.assertEqual(result["failure_reason"], INSUFFICIENT_FUNDS)
+        self.assertEqual(result["failure_category"], CUSTOMER)
+        self.assertIsNone(result["transaction_id"])
+
+    def test_customer_failure_wins_over_gateway_error_outage(self):
+        performance = GatewayPerformance(self.gateway)
+        performance.set_outage(GATEWAY_ERROR)
+        simulator = self._simulator(
+            performance=performance,
+            insufficient_funds_probability=1.0,
+        )
+
+        result = simulator.process_payment("UPI", 500)
+        self.assertEqual(result["status"], FAILED)
+        self.assertEqual(result["failure_reason"], INSUFFICIENT_FUNDS)
+        self.assertEqual(result["failure_category"], CUSTOMER)
+
+    def test_customer_failure_wins_over_timeout_outage(self):
+        performance = GatewayPerformance(self.gateway)
+        performance.set_outage(TIMEOUT)
+        simulator = self._simulator(
+            performance=performance,
+            insufficient_funds_probability=1.0,
+        )
+
+        result = simulator.process_payment("UPI", 500)
+        self.assertEqual(result["status"], FAILED)
+        self.assertEqual(result["failure_reason"], INSUFFICIENT_FUNDS)
+        self.assertEqual(result["failure_category"], CUSTOMER)
+
+    def test_customer_failures_never_end_as_success(self):
+        simulator = self._simulator(
+            insufficient_funds_probability=0.5,
+            wrong_upi_pin_probability=0.5,
+            pending_probability=1.0,
+        )
+
+        customer_failures = 0
+        for _ in range(500):
+            result = simulator.process_payment("UPI", 500)
+            if result["failure_category"] == CUSTOMER:
+                customer_failures += 1
+                self.assertEqual(result["status"], FAILED)
+                # A customer failure is final: nothing is stored to resolve later.
+                self.assertIsNone(result["transaction_id"])
+
+        self.assertGreater(customer_failures, 0)
+
+        # Everything that was stored resolves to a gateway outcome, never a
+        # customer failure, so a customer failure can never become SUCCESS.
+        self.clock.advance(seconds=120)
+        for resolved in simulator.resolve_due_payments():
+            self.assertNotEqual(resolved["failure_category"], CUSTOMER)
+
+    def test_eligible_payment_consumes_six_draws(self):
+        simulator = self._simulator()
+        counting_rng = CountingRandom(1)
+        simulator._rng = counting_rng
+
+        simulator.process_payment("UPI", 500)
+        self.assertEqual(counting_rng.random_calls, 6)
+
+    def test_ineligible_payment_consumes_no_draws(self):
+        simulator = self._simulator()
+        counting_rng = CountingRandom(1)
+        simulator._rng = counting_rng
+
+        simulator.process_payment("wallet", 500)
+        self.assertEqual(counting_rng.random_calls, 0)
 
 
 if __name__ == "__main__":

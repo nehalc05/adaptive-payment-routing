@@ -79,6 +79,7 @@ All values are illustrative and simulated - not real payment-provider statistics
 - **Simulated clock** - `SimulatedClock` starts at a fixed datetime. `advance()` moves it forward by seconds, minutes or hours; `reset()` returns to the start.
 - **Runtime performance** - `GatewayPerformance` tracks a gateway's *current* success rate and latency separately from its original configuration. It supports per-method rates, `degrade()`, `recover()`, outages and a full `reset()`.
 - **Outages** - `set_outage("GATEWAY_ERROR")` fails payments fast; `set_outage("TIMEOUT")` produces slow, unknown outcomes whose hidden result is a failure.
+- **Decision order** - after the six fixed draws: customer failure, then `GATEWAY_ERROR` outage, then timeout (`UNKNOWN`), then the gateway outcome, then pending. A customer failure is always a confirmed `FAILED`/`CUSTOMER` result.
 - **Schedule** - `PerformanceSchedule` holds timestamped events (`degrade`, `recover`, `set_success_rate`, `start_outage`, `end_outage`), including gradual degradation, and applies them exactly once in time order.
 - **Worlds** - `build_world(seed)` creates new gateways, performances, simulators, clock and schedule. `World.advance()` moves time, applies events and resolves due payments; `World.reset()` rewinds everything.
 

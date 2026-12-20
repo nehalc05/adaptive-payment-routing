@@ -44,6 +44,12 @@ Short records of decisions made while building the Adaptive Payment Routing Syst
 - Per-gateway seeds are derived from the base seed by `derive_seed(base_seed, name)` in `app/simulation/seeds.py`, which hashes with SHA-256.
 - Python's built-in `hash()` is never used, because string hashing is randomized per process.
 
+## 13. Decision order in the simulator
+
+- After the six fixed draws (entry 3) and the latency sample, decisions are made in this order: **customer failure → `GATEWAY_ERROR` outage → timeout (`UNKNOWN`) → gateway outcome → pending**.
+- This clarifies D3: a customer failure is confirmed and independent of the gateway, so it is never hidden by an outage or a timeout, and it can never resolve to `SUCCESS` later.
+- The draw order is unchanged (still six draws per eligible payment).
+
 ## 7. Payment statuses
 
 - **Statuses:** uppercase constants in `app/gateways/payment_status.py`: `PENDING`, `SUCCESS`, `FAILED`, `UNKNOWN`.
