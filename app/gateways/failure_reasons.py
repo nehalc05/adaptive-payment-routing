@@ -1,7 +1,9 @@
 """Failure reason labels used in payment results.
 
-Only INELIGIBLE and GATEWAY_ERROR are produced so far. The others are
-reserved for later phases (customer-side failures, timeouts, retries).
+Every reason is produced by the simulator: INSUFFICIENT_FUNDS and WRONG_UPI_PIN
+from customer-failure probabilities (the PIN one only for UPI), GATEWAY_ERROR
+from gateway declines or outages, TIMEOUT from timeouts, and INELIGIBLE for an
+unsupported method or amount.
 
 Each reason belongs to a category that says what a router should do next.
 """

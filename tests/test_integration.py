@@ -14,6 +14,12 @@ class IntegrationTests(unittest.TestCase):
         """Run the same scenario and return (all results, resolved results)."""
         world = build_world(seed=seed, pending_probability=1.0)
 
+        # This scenario is not about customer failures: disable them so the
+        # timeout and pending paths are exercised reliably.
+        for simulator in world.simulators:
+            simulator.insufficient_funds_probability = 0.0
+            simulator.wrong_upi_pin_probability = 0.0
+
         # GW_B always succeeds outside an outage, so the outage is visible.
         world.performances["GW_B"].update_success_rate(1.0)
         world.schedule.add_event(300, "GW_B", "start_outage")

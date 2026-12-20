@@ -159,6 +159,27 @@ class GatewaySimulator:
         success_rate = self.performance.get_success_rate(canonical_method)
         is_upi = canonical_method == "UPI"
 
+        # Customer-side failures are independent of the gateway: a confirmed
+        # customer failure is never hidden by an outage or a timeout.
+        if customer_roll < self.insufficient_funds_probability:
+            return self._result(
+                FAILED,
+                self.gateway.gateway_id,
+                amount,
+                canonical_method,
+                failure_reason=INSUFFICIENT_FUNDS,
+                latency_ms=latency_ms,
+            )
+        if is_upi and customer_type_roll < self.wrong_upi_pin_probability:
+            return self._result(
+                FAILED,
+                self.gateway.gateway_id,
+                amount,
+                canonical_method,
+                failure_reason=WRONG_UPI_PIN,
+                latency_ms=latency_ms,
+            )
+
         # A gateway in a GATEWAY_ERROR outage fails fast.
         if self.performance.is_in_outage() and self.performance.outage_mode == GATEWAY_ERROR:
             return self._result(
@@ -180,26 +201,6 @@ class GatewaySimulator:
         ):
             return self._start_unknown(
                 canonical_method, amount, latency_ms, gateway_roll, success_rate
-            )
-
-        # Customer-side failures are independent of the gateway.
-        if customer_roll < self.insufficient_funds_probability:
-            return self._result(
-                FAILED,
-                self.gateway.gateway_id,
-                amount,
-                canonical_method,
-                failure_reason=INSUFFICIENT_FUNDS,
-                latency_ms=latency_ms,
-            )
-        if is_upi and customer_type_roll < self.wrong_upi_pin_probability:
-            return self._result(
-                FAILED,
-                self.gateway.gateway_id,
-                amount,
-                canonical_method,
-                failure_reason=WRONG_UPI_PIN,
-                latency_ms=latency_ms,
             )
 
         final_status = SUCCESS if gateway_roll < success_rate else FAILED
