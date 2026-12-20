@@ -115,6 +115,7 @@ class GatewaySimulator:
         self.timeout_verify_delay_seconds = float(timeout_verify_delay_seconds)
         self.schedule = schedule
         # Each simulator has its own seeded RNG so runs are reproducible.
+        self._seed = seed
         self._rng = random.Random(seed)
         self._pending_payments = {}
 
@@ -257,6 +258,11 @@ class GatewaySimulator:
             if payment["status"] in UNRESOLVED_STATUSES and self.clock.now() >= payment["resolves_at"]
         ]
         return [self.check_payment_status(transaction_id) for transaction_id in due_ids]
+
+    def reset(self):
+        """Re-seed the random generator and clear pending payments."""
+        self._rng = random.Random(self._seed)
+        self._pending_payments.clear()
 
     def _start_unknown(self, payment_method, amount, latency_ms, gateway_roll, success_rate):
         """Store a timed-out payment and return its UNKNOWN result.

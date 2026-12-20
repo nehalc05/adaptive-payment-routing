@@ -37,7 +37,12 @@ Short records of decisions made while building the Adaptive Payment Routing Syst
 ## 6. Shared module-level simulators
 
 - `config/gateway_config.py` creates simulator instances that keep state (pending payments, RNG position) between uses.
-- **Rule:** tests must create their own `Gateway`, `SimulatedClock` and `GatewaySimulator` instances and must not use the shared ones.
+- **Rule:** tests must not use the shared ones. They create their own objects, and from Step 6 on they may use `build_world(seed)` from `app/simulation/world.py`, which builds entirely new objects.
+
+## 12. Per-gateway seed derivation
+
+- Per-gateway seeds are derived from the base seed by `derive_seed(base_seed, name)` in `app/simulation/seeds.py`, which hashes with SHA-256.
+- Python's built-in `hash()` is never used, because string hashing is randomized per process.
 
 ## 7. Payment statuses
 
