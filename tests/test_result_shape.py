@@ -4,6 +4,7 @@ import unittest
 from datetime import datetime
 
 from app.gateways.gateway import Gateway
+from app.gateways.payment_status import FAILED, PENDING, SUCCESS
 from app.gateways.simulator import GatewaySimulator
 from app.simulation.clock import SimulatedClock
 from config.gateway_config import GATEWAYS_BY_ID
@@ -48,14 +49,14 @@ class ResultShapeTests(unittest.TestCase):
         gateway = Gateway("TEST_OK", "Always OK", 1.0, 100, 1.0, ["UPI"], 10, 1000)
         simulator = GatewaySimulator(gateway, self.clock, seed=1)
         result = simulator.process_payment("UPI", 100)
-        self.assertEqual(result["status"], "success")
+        self.assertEqual(result["status"], SUCCESS)
         self.assert_shape(result)
 
     def test_immediate_failure_result_shape(self):
         gateway = Gateway("TEST_FAIL", "Always Fail", 0.0, 100, 1.0, ["UPI"], 10, 1000)
         simulator = GatewaySimulator(gateway, self.clock, seed=1)
         result = simulator.process_payment("UPI", 100)
-        self.assertEqual(result["status"], "failed")
+        self.assertEqual(result["status"], FAILED)
         self.assert_shape(result)
 
     def test_pending_result_shape(self):
@@ -67,7 +68,7 @@ class ResultShapeTests(unittest.TestCase):
             seed=1,
         )
         result = simulator.process_payment("UPI", 500)
-        self.assertEqual(result["status"], "pending")
+        self.assertEqual(result["status"], PENDING)
         self.assert_shape(result)
 
     def test_resolved_result_shape(self):

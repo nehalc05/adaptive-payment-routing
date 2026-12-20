@@ -5,6 +5,7 @@ from datetime import timedelta
 
 from app.gateways.failure_reasons import GATEWAY_ERROR, INELIGIBLE
 from app.gateways.gateway import normalize_payment_method
+from app.gateways.payment_status import FAILED, PENDING, SUCCESS
 from config.simulation_config import SEED
 
 
@@ -54,15 +55,15 @@ class GatewaySimulator:
 
         if not self.gateway.supports_transaction(canonical_method, amount):
             return self._result(
-                "failed",
+                FAILED,
                 self.gateway.gateway_id,
                 amount,
                 canonical_method,
                 failure_reason=INELIGIBLE,
             )
 
-        final_status = "success" if self._rng.random() < self.gateway.success_rate else "failed"
-        final_reason = None if final_status == "success" else GATEWAY_ERROR
+        final_status = SUCCESS if self._rng.random() < self.gateway.success_rate else FAILED
+        final_reason = None if final_status == SUCCESS else GATEWAY_ERROR
 
         is_upi = canonical_method == "UPI"
         if (self.pending_probability and is_upi
@@ -71,7 +72,7 @@ class GatewaySimulator:
             resolves_at = self.clock.now() + timedelta(seconds=self.pending_delay_seconds)
             self._pending_payments[transaction_id] = {
                 **self._result(
-                    "pending",
+                    PENDING,
                     self.gateway.gateway_id,
                     amount,
                     canonical_method,
@@ -97,7 +98,7 @@ class GatewaySimulator:
         if payment is None:
             raise KeyError(f"Unknown pending transaction: {transaction_id}")
 
-        if payment["status"] == "pending" and self.clock.now() >= payment["resolves_at"]:
+        if payment["status"] == PENDING and self.clock.now() >= payment["resolves_at"]:
             payment["status"] = payment.pop("_final_status")
             payment["failure_reason"] = payment.pop("_final_failure_reason")
 
@@ -108,7 +109,7 @@ class GatewaySimulator:
         due_ids = [
             transaction_id
             for transaction_id, payment in self._pending_payments.items()
-            if payment["status"] == "pending" and self.clock.now() >= payment["resolves_at"]
+            if payment["status"] == PENDING and self.clock.now() >= payment["resolves_at"]
         ]
         return [self.check_payment_status(transaction_id) for transaction_id in due_ids]
 
