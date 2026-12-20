@@ -54,6 +54,7 @@ class EligibilityTests(unittest.TestCase):
         simulator = GatewaySimulator(
             gateway, self.clock, seed=1,
             latency_spike_probability=0, timeout_threshold_ms=100000,
+            insufficient_funds_probability=0, wrong_upi_pin_probability=0,
         )
         result = simulator.process_payment("UPI", 100)
         self.assertEqual(result["status"], SUCCESS)
@@ -66,6 +67,7 @@ class EligibilityTests(unittest.TestCase):
         simulator = GatewaySimulator(
             gateway, self.clock, seed=1,
             latency_spike_probability=0, timeout_threshold_ms=100000,
+            insufficient_funds_probability=0, wrong_upi_pin_probability=0,
         )
         result = simulator.process_payment("UPI", 100)
         self.assertEqual(result["status"], FAILED)
@@ -82,6 +84,8 @@ class EligibilityTests(unittest.TestCase):
             pending_probability=1.0,
             pending_delay_seconds=30,
             seed=1,
+            insufficient_funds_probability=0,
+            wrong_upi_pin_probability=0,
         )
         for method in ("upi", " UPI ", "Upi"):
             result = simulator.process_payment(method, 500)

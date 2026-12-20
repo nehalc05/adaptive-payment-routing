@@ -32,6 +32,8 @@ class PendingPaymentTests(unittest.TestCase):
             pending_probability=1.0,
             pending_delay_seconds=30,
             seed=42,
+            insufficient_funds_probability=0,
+            wrong_upi_pin_probability=0,
         )
 
     def test_upi_payment_is_pending(self):

@@ -35,6 +35,8 @@ class SimulatorPerformanceTests(unittest.TestCase):
             performance=self.performance,
             latency_spike_probability=0,
             timeout_threshold_ms=100000,
+            insufficient_funds_probability=0,
+            wrong_upi_pin_probability=0,
             seed=1,
         )
 
@@ -97,6 +99,8 @@ class SimulatorPerformanceTests(unittest.TestCase):
             performance=self.performance,
             latency_spike_probability=0,
             timeout_threshold_ms=100000,
+            insufficient_funds_probability=0,
+            wrong_upi_pin_probability=0,
             seed=1,
         )
         self.performance.update_success_rate(1.0)

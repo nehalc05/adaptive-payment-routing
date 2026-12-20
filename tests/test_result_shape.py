@@ -55,6 +55,7 @@ class ResultShapeTests(unittest.TestCase):
         simulator = GatewaySimulator(
             gateway, self.clock, seed=1,
             latency_spike_probability=0, timeout_threshold_ms=100000,
+            insufficient_funds_probability=0, wrong_upi_pin_probability=0,
         )
         result = simulator.process_payment("UPI", 100)
         self.assertEqual(result["status"], SUCCESS)
@@ -67,6 +68,7 @@ class ResultShapeTests(unittest.TestCase):
         simulator = GatewaySimulator(
             gateway, self.clock, seed=1,
             latency_spike_probability=0, timeout_threshold_ms=100000,
+            insufficient_funds_probability=0, wrong_upi_pin_probability=0,
         )
         result = simulator.process_payment("UPI", 100)
         self.assertEqual(result["status"], FAILED)
@@ -79,6 +81,8 @@ class ResultShapeTests(unittest.TestCase):
             pending_probability=1.0,
             pending_delay_seconds=30,
             seed=1,
+            insufficient_funds_probability=0,
+            wrong_upi_pin_probability=0,
         )
         result = simulator.process_payment("UPI", 500)
         self.assertEqual(result["status"], PENDING)
@@ -91,6 +95,8 @@ class ResultShapeTests(unittest.TestCase):
             pending_probability=1.0,
             pending_delay_seconds=30,
             seed=1,
+            insufficient_funds_probability=0,
+            wrong_upi_pin_probability=0,
         )
         result = simulator.process_payment("UPI", 500)
         self.clock.advance(seconds=30)

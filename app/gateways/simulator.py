@@ -4,17 +4,30 @@ import random
 from datetime import timedelta
 from statistics import NormalDist
 
-from app.gateways.failure_reasons import GATEWAY_ERROR, INELIGIBLE, failure_category
+from app.gateways.failure_reasons import (
+    GATEWAY_ERROR,
+    INELIGIBLE,
+    INSUFFICIENT_FUNDS,
+    TIMEOUT,
+    WRONG_UPI_PIN,
+    failure_category,
+)
 from app.gateways.gateway import normalize_payment_method
-from app.gateways.payment_status import FAILED, PENDING, SUCCESS
+from app.gateways.payment_status import FAILED, PENDING, SUCCESS, UNKNOWN
 from app.gateways.performance import GatewayPerformance
 from config.simulation_config import (
+    CUSTOMER_INSUFFICIENT_FUNDS_PROBABILITY,
+    CUSTOMER_WRONG_UPI_PIN_PROBABILITY,
     LATENCY_SPIKE_MULTIPLIER,
     LATENCY_SPIKE_PROBABILITY,
     LATENCY_STDDEV_FRACTION,
     SEED,
     TIMEOUT_THRESHOLD_MS,
+    TIMEOUT_VERIFY_DELAY_SECONDS,
 )
+
+# Statuses that wait in the pending store until their resolution time.
+UNRESOLVED_STATUSES = (PENDING, UNKNOWN)
 
 
 class GatewaySimulator:
@@ -37,6 +50,9 @@ class GatewaySimulator:
         latency_spike_probability=LATENCY_SPIKE_PROBABILITY,
         latency_spike_multiplier=LATENCY_SPIKE_MULTIPLIER,
         timeout_threshold_ms=TIMEOUT_THRESHOLD_MS,
+        insufficient_funds_probability=CUSTOMER_INSUFFICIENT_FUNDS_PROBABILITY,
+        wrong_upi_pin_probability=CUSTOMER_WRONG_UPI_PIN_PROBABILITY,
+        timeout_verify_delay_seconds=TIMEOUT_VERIFY_DELAY_SECONDS,
     ):
         if not isinstance(pending_probability, (int, float)):
             raise TypeError("pending_probability must be a number.")
@@ -67,6 +83,20 @@ class GatewaySimulator:
         if timeout_threshold_ms <= 0:
             raise ValueError("timeout_threshold_ms must be greater than 0.")
 
+        # Validate the customer failure settings.
+        for name, value in (
+            ("insufficient_funds_probability", insufficient_funds_probability),
+            ("wrong_upi_pin_probability", wrong_upi_pin_probability),
+        ):
+            if not isinstance(value, (int, float)):
+                raise TypeError(f"{name} must be a number.")
+            if not 0 <= value <= 1:
+                raise ValueError(f"{name} must be between 0 and 1.")
+        if not isinstance(timeout_verify_delay_seconds, (int, float)):
+            raise TypeError("timeout_verify_delay_seconds must be a number.")
+        if timeout_verify_delay_seconds <= 0:
+            raise ValueError("timeout_verify_delay_seconds must be greater than 0.")
+
         self.gateway = gateway
         self.clock = clock
         self.pending_probability = float(pending_probability)
@@ -77,6 +107,9 @@ class GatewaySimulator:
         self.latency_spike_probability = float(latency_spike_probability)
         self.latency_spike_multiplier = float(latency_spike_multiplier)
         self.timeout_threshold_ms = float(timeout_threshold_ms)
+        self.insufficient_funds_probability = float(insufficient_funds_probability)
+        self.wrong_upi_pin_probability = float(wrong_upi_pin_probability)
+        self.timeout_verify_delay_seconds = float(timeout_verify_delay_seconds)
         # Each simulator has its own seeded RNG so runs are reproducible.
         self._rng = random.Random(seed)
         self._pending_payments = {}
@@ -84,7 +117,7 @@ class GatewaySimulator:
     def process_payment(self, payment_method, amount):
         """Start a payment and return its current result.
 
-        Every result has the same keys. A pending result contains a
+        Every result has the same keys. A pending or UNKNOWN result contains a
         transaction_id. Its final outcome is kept private until the simulated
         clock reaches its resolution time.
         """
@@ -103,18 +136,19 @@ class GatewaySimulator:
 
         # Fixed draw order (D7): every eligible payment consumes these draws
         # in the same order, whichever branch it takes.
-        customer_roll = self._rng.random()       # reserved for customer failures
-        customer_type_roll = self._rng.random()  # reserved for customer failures
+        customer_roll = self._rng.random()       # customer failure
+        customer_type_roll = self._rng.random()  # which customer failure
         gateway_roll = self._rng.random()        # gateway success/failure
         latency_draw = self._rng.random()        # latency sample
         spike_roll = self._rng.random()          # latency spike
         pending_roll = self._rng.random()        # pending decision (UPI only)
 
-        # Step 4 will use the customer rolls; draw and ignore them for now.
-        _ = customer_roll, customer_type_roll
-
         # Latency is sampled around the current average from runtime performance.
         latency_ms = self._sample_latency(latency_draw, spike_roll)
+
+        # Read the live success rate for this method from runtime performance.
+        success_rate = self.performance.get_success_rate(canonical_method)
+        is_upi = canonical_method == "UPI"
 
         # A gateway in a GATEWAY_ERROR outage fails fast.
         if self.performance.is_in_outage() and self.performance.outage_mode == GATEWAY_ERROR:
@@ -127,13 +161,42 @@ class GatewaySimulator:
                 latency_ms=latency_ms,
             )
 
-        # Read the live success rate for this method from runtime performance.
-        success_rate = self.performance.get_success_rate(canonical_method)
+        # Timeout: the latency passed the threshold, or the gateway is in a
+        # TIMEOUT outage. The outcome is unknown until it is verified.
+        is_timeout_outage = (
+            self.performance.is_in_outage() and self.performance.outage_mode == TIMEOUT
+        )
+        if self.clock is not None and (
+            latency_ms > self.timeout_threshold_ms or is_timeout_outage
+        ):
+            return self._start_unknown(
+                canonical_method, amount, latency_ms, gateway_roll, success_rate
+            )
+
+        # Customer-side failures are independent of the gateway.
+        if customer_roll < self.insufficient_funds_probability:
+            return self._result(
+                FAILED,
+                self.gateway.gateway_id,
+                amount,
+                canonical_method,
+                failure_reason=INSUFFICIENT_FUNDS,
+                latency_ms=latency_ms,
+            )
+        if is_upi and customer_type_roll < self.wrong_upi_pin_probability:
+            return self._result(
+                FAILED,
+                self.gateway.gateway_id,
+                amount,
+                canonical_method,
+                failure_reason=WRONG_UPI_PIN,
+                latency_ms=latency_ms,
+            )
+
         final_status = SUCCESS if gateway_roll < success_rate else FAILED
         final_reason = None if final_status == SUCCESS else GATEWAY_ERROR
         final_fee = float(self.gateway.transaction_fee) if final_status == SUCCESS else 0.0
 
-        is_upi = canonical_method == "UPI"
         if (self.pending_probability and is_upi
                 and pending_roll < self.pending_probability):
             transaction_id = f"txn_{self._rng.getrandbits(64):016x}"
@@ -170,7 +233,7 @@ class GatewaySimulator:
         if payment is None:
             raise KeyError(f"Unknown pending transaction: {transaction_id}")
 
-        if payment["status"] == PENDING and self.clock.now() >= payment["resolves_at"]:
+        if payment["status"] in UNRESOLVED_STATUSES and self.clock.now() >= payment["resolves_at"]:
             payment["status"] = payment.pop("_final_status")
             payment["failure_reason"] = payment.pop("_final_failure_reason")
             payment["failure_category"] = failure_category(payment["failure_reason"])
@@ -183,9 +246,44 @@ class GatewaySimulator:
         due_ids = [
             transaction_id
             for transaction_id, payment in self._pending_payments.items()
-            if payment["status"] == PENDING and self.clock.now() >= payment["resolves_at"]
+            if payment["status"] in UNRESOLVED_STATUSES and self.clock.now() >= payment["resolves_at"]
         ]
         return [self.check_payment_status(transaction_id) for transaction_id in due_ids]
+
+    def _start_unknown(self, payment_method, amount, latency_ms, gateway_roll, success_rate):
+        """Store a timed-out payment and return its UNKNOWN result.
+
+        The true outcome stays hidden until the verification delay passes.
+        """
+        # In a TIMEOUT outage the hidden outcome is always a failure.
+        is_timeout_outage = (
+            self.performance.is_in_outage() and self.performance.outage_mode == TIMEOUT
+        )
+        if is_timeout_outage:
+            final_status = FAILED
+        else:
+            final_status = SUCCESS if gateway_roll < success_rate else FAILED
+        final_reason = None if final_status == SUCCESS else GATEWAY_ERROR
+        final_fee = float(self.gateway.transaction_fee) if final_status == SUCCESS else 0.0
+
+        transaction_id = f"txn_{self._rng.getrandbits(64):016x}"
+        resolves_at = self.clock.now() + timedelta(seconds=self.timeout_verify_delay_seconds)
+        self._pending_payments[transaction_id] = {
+            **self._result(
+                UNKNOWN,
+                self.gateway.gateway_id,
+                amount,
+                payment_method,
+                failure_reason=TIMEOUT,
+                transaction_id=transaction_id,
+                resolves_at=resolves_at,
+                latency_ms=latency_ms,
+            ),
+            "_final_status": final_status,
+            "_final_failure_reason": final_reason,
+            "_final_transaction_fee": final_fee,
+        }
+        return self._public_result(self._pending_payments[transaction_id])
 
     def _sample_latency(self, latency_draw, spike_roll):
         """Turn uniform draws into a latency sample in milliseconds."""

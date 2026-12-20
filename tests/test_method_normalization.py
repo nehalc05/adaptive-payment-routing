@@ -44,6 +44,8 @@ class MethodNormalizationTests(unittest.TestCase):
             pending_probability=1.0,
             pending_delay_seconds=30,
             seed=1,
+            insufficient_funds_probability=0,
+            wrong_upi_pin_probability=0,
         )
 
         # Pending result entered as lowercase "upi".

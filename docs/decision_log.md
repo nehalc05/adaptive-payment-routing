@@ -59,3 +59,9 @@ Short records of decisions made while building the Adaptive Payment Routing Syst
 
 - An outage has a mode: `GATEWAY_ERROR` (default; fast failures) or `TIMEOUT` (slow, unknown outcomes; the hidden true outcome is `FAILED`).
 
+## 11. UNKNOWN outcomes
+
+- A `TIMEOUT` result has status `UNKNOWN`: the customer may or may not have been charged.
+- It gets a `transaction_id` and resolves later to `SUCCESS` or `FAILED` via `check_payment_status`, like a pending payment.
+- In a `TIMEOUT` outage the hidden outcome is always `FAILED`.
+
