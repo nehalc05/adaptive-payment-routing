@@ -78,7 +78,7 @@ adaptive-payment-routing/
 ├── tests/                          # 22 test modules (unittest)
 ├── .gitignore
 ├── README.md
-└── requirements.txt                # intentionally empty
+└── requirements.txt                # pinned dependencies (scikit-learn)
 ```
 
 ## The five simulated gateways
@@ -170,7 +170,13 @@ venv\Scripts\python.exe -m app.benchmark_baselines
 ## Requirements
 
 - Python 3.x
-- Standard library only; `requirements.txt` is intentionally empty.
+- Standard library plus scikit-learn (pinned in `requirements.txt`).
+
+Install the dependencies into the virtual environment:
+
+```powershell
+venv\Scripts\python.exe -m pip install -r requirements.txt
+```
 
 ## Notes
 
