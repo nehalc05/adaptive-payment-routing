@@ -50,6 +50,13 @@ Short records of decisions made while building the Adaptive Payment Routing Syst
 - This clarifies D3: a customer failure is confirmed and independent of the gateway, so it is never hidden by an outage or a timeout, and it can never resolve to `SUCCESS` later.
 - The draw order is unchanged (still six draws per eligible payment).
 
+## 14. Common router interface
+
+- Selecting and processing stay separate: a router only picks a gateway id, and the benchmark sends the payment to that gateway's simulator.
+- Routers see only `Gateway` objects and payment results - never simulators, live performance, outage state or the schedule.
+- `choose()` filters to eligible gateways first, so a strategy can never return an ineligible gateway (it raises `ValueError` instead).
+- `Payment` is a frozen dataclass and stores the canonical payment method name.
+
 ## 7. Payment statuses
 
 - **Statuses:** uppercase constants in `app/gateways/payment_status.py`: `PENDING`, `SUCCESS`, `FAILED`, `UNKNOWN`.
