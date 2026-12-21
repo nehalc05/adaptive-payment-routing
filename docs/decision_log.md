@@ -39,17 +39,6 @@ Short records of decisions made while building the Adaptive Payment Routing Syst
 - `config/gateway_config.py` creates simulator instances that keep state (pending payments, RNG position) between uses.
 - **Rule:** tests must not use the shared ones. They create their own objects, and from Step 6 on they may use `build_world(seed)` from `app/simulation/world.py`, which builds entirely new objects.
 
-## 12. Per-gateway seed derivation
-
-- Per-gateway seeds are derived from the base seed by `derive_seed(base_seed, name)` in `app/simulation/seeds.py`, which hashes with SHA-256.
-- Python's built-in `hash()` is never used, because string hashing is randomized per process.
-
-## 13. Decision order in the simulator
-
-- After the six fixed draws (entry 3) and the latency sample, decisions are made in this order: **customer failure → `GATEWAY_ERROR` outage → timeout (`UNKNOWN`) → gateway outcome → pending**.
-- This clarifies D3: a customer failure is confirmed and independent of the gateway, so it is never hidden by an outage or a timeout, and it can never resolve to `SUCCESS` later.
-- The draw order is unchanged (still six draws per eligible payment).
-
 ## 7. Payment statuses
 
 - **Statuses:** uppercase constants in `app/gateways/payment_status.py`: `PENDING`, `SUCCESS`, `FAILED`, `UNKNOWN`.
@@ -76,3 +65,45 @@ Short records of decisions made while building the Adaptive Payment Routing Syst
 - It gets a `transaction_id` and resolves later to `SUCCESS` or `FAILED` via `check_payment_status`, like a pending payment.
 - In a `TIMEOUT` outage the hidden outcome is always `FAILED`.
 
+## 12. Per-gateway seed derivation
+
+- Per-gateway seeds are derived from the base seed by `derive_seed(base_seed, name)` in `app/simulation/seeds.py`, which hashes with SHA-256.
+- Python's built-in `hash()` is never used, because string hashing is randomized per process.
+
+## 13. Decision order in the simulator
+
+- After the six fixed draws (entry 3) and the latency sample, decisions are made in this order: **customer failure → `GATEWAY_ERROR` outage → timeout (`UNKNOWN`) → gateway outcome → pending**.
+- This clarifies D3: a customer failure is confirmed and independent of the gateway, so it is never hidden by an outage or a timeout, and it can never resolve to `SUCCESS` later.
+- The draw order is unchanged (still six draws per eligible payment).
+
+## 14. Common router interface
+
+- Selecting and processing stay separate: a router only picks a gateway id, and the benchmark sends the payment to that gateway's simulator.
+- Routers see only `Gateway` objects and payment results - never simulators, live performance, outage state or the schedule.
+- `choose()` filters to eligible gateways first, so a strategy can never return an ineligible gateway (it raises `ValueError` instead).
+- `Payment` is a frozen dataclass and stores the canonical payment method name.
+
+## 15. Three baseline routers
+
+- The baselines are **random**, **round-robin** and **static rules**, as the build plan says.
+- They all implement the same `Router` interface and are created through `BASELINE_ROUTERS`.
+
+## 16. Fair evaluation rules
+
+- Every router runs in its **own fresh world**, on the same payments, under the same scenario, with a tick of 2 simulated seconds.
+- The router seed comes from `derive_seed(seed, "router")`.
+- After the last payment, a **120 s drain** finishes pending and timeout payments.
+- Each payment is counted **once**, with its **final outcome**.
+- There are **no retries yet**: each payment is sent exactly once.
+
+## 17. Two success rates
+
+- `success_rate` = successes / routed payments.
+- `controllable_success_rate` = successes / (routed - customer failures).
+- **Why:** a router cannot influence customer-side failures (no funds, wrong PIN), so the controllable rate shows whether the router itself is doing better. Both are reported so nothing is hidden.
+
+## 18. Payment stream and scenarios are placeholders
+
+- `generate_payments()` is a simple placeholder; Phase 4 replaces it with a richer generator.
+- `stable` and `disruption` are the two minimal scenarios; the scenario library (Phase 8) adds the full set.
+- In `disruption`, GW_A degrades on **all methods** because it has the best configured success rate: a router that trusts the configuration keeps choosing it, which is exactly the weakness the adaptive routers must fix.

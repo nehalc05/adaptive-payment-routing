@@ -8,8 +8,9 @@ The finished system aims to choose a payment gateway based on signals such as su
 
 - **Phase 1 - Initial setup (completed)**
 - **Phase 2 - Simulator completion (completed)**
+- **Phase 3 - Baseline routers and fair evaluation (completed)**
 
-The next planned work is the baseline routers and benchmark harness described in the build plan.
+The next planned work is the ML predictor, Thompson Sampling and CUSUM detection.
 
 ## What is implemented
 
@@ -22,11 +23,13 @@ The next planned work is the baseline routers and benchmark harness described in
 - **Dynamic gateway performance** - per-method success rates, degradation, recovery and outages (`GATEWAY_ERROR` or `TIMEOUT`).
 - **Time-based schedule** - performance changes and outages applied automatically as the clock advances.
 - **Fresh worlds** - `build_world(seed)` creates fully isolated, reproducible simulation runs with per-gateway seeds.
-- **Demo** - `app/main.py` shows the simulator in action.
+- **Baseline routers** - random, round-robin and static rules behind one `Router` interface.
+- **Fair evaluation** - deterministic payment stream, two scenarios, metrics, and a benchmark that gives every router its own fresh world.
+- **Demo and benchmark** - `app/main.py` shows the simulator; `app/benchmark_baselines.py` produces the results tables.
 
 ## Planned (not implemented yet)
 
-Three baseline routers (random, round-robin, static), the ML success predictor, Thompson Sampling, CUSUM change detection, retry rules with idempotency, the FastAPI backend, SQLite storage and the Streamlit dashboard.
+The ML success predictor, Thompson Sampling, CUSUM change detection, retry rules with idempotency, the FastAPI backend, SQLite storage and the Streamlit dashboard.
 
 ## Project structure
 
@@ -34,7 +37,15 @@ Three baseline routers (random, round-robin, static), the ML success predictor, 
 adaptive-payment-routing/
 ├── app/
 │   ├── __init__.py
+│   ├── benchmark_baselines.py      # one-command baseline benchmark
 │   ├── main.py                     # simulator demo (not a router)
+│   ├── evaluation/
+│   │   ├── __init__.py
+│   │   ├── evaluator.py            # fair evaluation loop
+│   │   ├── metrics.py              # success, cost, latency, failures
+│   │   ├── payments.py             # deterministic payment stream
+│   │   ├── report.py               # text tables
+│   │   └── scenarios.py            # stable and disruption scenarios
 │   ├── gateways/
 │   │   ├── __init__.py
 │   │   ├── failure_reasons.py       # failure labels, categories, helper
@@ -42,6 +53,14 @@ adaptive-payment-routing/
 │   │   ├── payment_status.py       # PENDING / SUCCESS / FAILED / UNKNOWN
 │   │   ├── performance.py          # runtime performance, outages
 │   │   └── simulator.py            # payment processing
+│   ├── routing/
+│   │   ├── __init__.py
+│   │   ├── base.py                # Router interface
+│   │   ├── payment.py             # frozen Payment request
+│   │   ├── random_router.py
+│   │   ├── registry.py            # BASELINE_ROUTERS factories
+│   │   ├── round_robin_router.py
+│   │   └── static_router.py
 │   └── simulation/
 │       ├── __init__.py
 │       ├── clock.py                # SimulatedClock
@@ -56,7 +75,7 @@ adaptive-payment-routing/
 ├── data/                           # placeholder for generated data
 ├── docs/
 │   └── decision_log.md
-├── tests/                          # 12 test modules (unittest)
+├── tests/                          # 22 test modules (unittest)
 ├── .gitignore
 ├── README.md
 └── requirements.txt                # intentionally empty
@@ -108,6 +127,28 @@ All values are illustrative and simulated - not real payment-provider statistics
 
 `PENDING` and `UNKNOWN` payments are stored privately with a `transaction_id` and a `resolves_at` time. `check_payment_status(id)` and `resolve_due_payments()` reveal the final status once the clock passes that time - exactly once, never twice.
 
+## Routers and fair evaluation
+
+A router only **selects** a gateway; the benchmark sends the payment to that gateway's simulator. Routers receive `Gateway` objects only - never simulators, live performance or outage state.
+
+| Router | `name` | How it chooses |
+|---|---|---|
+| Random | `random` | Uniformly at random among eligible gateways (seeded). |
+| Round-robin | `round_robin` | The next eligible gateway after the last one chosen, in gateway order, wrapping around. |
+| Static rules | `static_rules` | Highest configured success rate, then lower fee, then gateway order. It never learns. |
+
+Fairness rules:
+
+- Every router runs in its **own fresh world**, on the same payments, under the same scenario, with the same 2-second tick.
+- The router seed comes from `derive_seed(seed, "router")`.
+- A 120-second drain after the last payment finishes pending and timeout payments, so each payment is counted once with its final outcome.
+- No retries yet: each payment is sent exactly once.
+
+Two success rates are reported:
+
+- **`success_rate`** = successes / routed payments.
+- **`controllable_success_rate`** = successes / (routed - customer failures), because a router cannot influence customer-side failures.
+
 ## Determinism and draw order
 
 - The base `SEED = 42` lives in `config/simulation_config.py`.
@@ -116,13 +157,14 @@ All values are illustrative and simulated - not real payment-provider statistics
 - Every **eligible** payment consumes the same six draws in this fixed order: `customer_roll`, `customer_type_roll`, `gateway_roll`, latency draw, `spike_roll`, `pending_roll`. Ineligible payments consume no draws.
 - Changing the draw order changes every seeded result.
 
-## Running the tests and the demo
+## Running the tests, demo and benchmark
 
 From the project root, with the virtual environment:
 
 ```powershell
 venv\Scripts\python.exe -m unittest discover -s tests -v
 venv\Scripts\python.exe -m app.main
+venv\Scripts\python.exe -m app.benchmark_baselines
 ```
 
 ## Requirements
