@@ -59,6 +59,7 @@ def build_world(
     pending_probability=PENDING_PROBABILITY,
     pending_delay_seconds=PENDING_DELAY_SECONDS,
     start_time=None,
+    context_effects=None,
 ):
     """Create an entirely new world from GATEWAY_SPECS.
 
@@ -85,6 +86,7 @@ def build_world(
             seed=derive_seed(seed, gateway.gateway_id),
             performance=performances[gateway.gateway_id],
             schedule=schedule,
+            context_effects=context_effects,
         )
         for gateway in gateways
     ]

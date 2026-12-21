@@ -107,3 +107,46 @@ Short records of decisions made while building the Adaptive Payment Routing Syst
 - `generate_payments()` is a simple placeholder; Phase 4 replaces it with a richer generator.
 - `stable` and `disruption` are the two minimal scenarios; the scenario library (Phase 8) adds the full set.
 - In `disruption`, GW_A degrades on **all methods** because it has the best configured success rate: a router that trusts the configuration keeps choosing it, which is exactly the weakness the adaptive routers must fix.
+
+## 19. Context effects are opt-in (Option B)
+
+- The simulator can apply optional bank, hour and amount multipliers to a gateway's success probability.
+- With `context_effects=None` (the default) nothing changes, so earlier results stay valid.
+- The six random draws never change; only the probability they are compared with.
+- Effect table: GW_A/HDFC 0.82, GW_B/SBI 0.80, GW_C/ICICI 0.85, GW_D/AXIS 0.85, GW_E/KOTAK 0.85, GW_A/evening 0.90, GW_D/evening 0.88, GW_B/night 0.90, GW_E/large 0.85.
+
+## 20. Compressed simulated day
+
+- One simulated day is 600 seconds (300 payments at the 2-second tick), starting at hour 0.
+- **Why:** a short day keeps tests and benchmarks fast while still cycling through every hour.
+
+## 21. ML label excludes customer failures
+
+- The label means "the gateway did not fail": 1 for `SUCCESS`, 0 for `FAILED`.
+- Customer failures (no funds, wrong PIN) are dropped because they say nothing about the gateway; the model estimates *controllable* success.
+
+## 22. No live features in the ML model
+
+- Inputs are the payment context (method, bank, amount, hour) and the gateway identity only.
+- Recent failure rates, current outages or the schedule are never used, because the estimate must stay a fixed offline model rather than a learner.
+
+## 23. Model choice and calibration
+
+- Data is split 70% train / 15% validation / 15% test.
+- Two candidates (logistic regression and histogram gradient boosting) are compared on validation log-loss, and the winner is reported on test.
+- Calibration is measured with a 10-bucket reliability table and expected calibration error, because the probabilities seed the bandit's belief.
+
+## 24. Training and evaluation seeds differ
+
+- All ML seeds derive from the base seed, but the history world and payment seeds differ from the evaluation seed.
+- No model ever sees evaluation payments.
+
+## 25. No model file is saved
+
+- Training happens in memory; the benchmark trains the predictor on each run.
+- **Why:** it keeps the project simple and the results always match the code.
+
+## 26. The ML-only router never learns
+
+- `record_result` does nothing: the ML router uses a fixed offline estimate.
+- Learning from live results belongs to the bandit phase.

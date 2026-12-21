@@ -4,8 +4,11 @@ Every router runs in its own fresh world, on the same payments, under the
 same scenario and timing, so differences in the numbers come from the router.
 """
 
+from dataclasses import replace
+
 from app.evaluation.metrics import summarize
 from app.gateways.payment_status import PENDING, UNKNOWN
+from app.simulation.context import simulated_hour
 from app.simulation.seeds import derive_seed
 from app.simulation.world import build_world
 from config.simulation_config import SEED
@@ -22,6 +25,8 @@ def _new_record(payment):
         "payment_id": payment.payment_id,
         "payment_method": payment.payment_method,
         "amount": payment.amount,
+        "bank": payment.bank,
+        "hour": payment.hour,
         "gateway_id": None,
         "status": None,
         "failure_reason": None,
@@ -89,6 +94,9 @@ def run_evaluation(
             resolved = world.advance(seconds=tick_seconds)
             _handle_resolved(resolved, open_records, router)
 
+        # The router sees the simulated hour of the moment the payment is sent.
+        payment = replace(payment, hour=simulated_hour(world.clock))
+
         record = _new_record(payment)
         records.append(record)
 
@@ -98,7 +106,7 @@ def run_evaluation(
 
         record["gateway_id"] = gateway_id
         result = simulators_by_gateway_id[gateway_id].process_payment(
-            payment.payment_method, payment.amount
+            payment.payment_method, payment.amount, bank=payment.bank
         )
         record["status"] = result["status"]
         record["failure_reason"] = result["failure_reason"]

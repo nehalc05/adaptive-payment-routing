@@ -55,3 +55,48 @@ def format_gateway_share(runs):
             + "".join(f"{share.get(gateway_id, 0):>10}" for gateway_id in gateway_ids)
         )
     return "\n".join(lines)
+
+
+def _metric_row(name, split, scores):
+    """Format one row of model metrics."""
+    return (
+        f"{name:<24}{split:>9}"
+        f"{_number(scores['log_loss'], 4):>10}"
+        f"{_number(scores['brier'], 4):>8}"
+        f"{_number(scores['accuracy'], 4):>10}"
+        f"{_number(scores['roc_auc'], 4):>9}"
+    )
+
+
+def format_model_comparison(bundle):
+    """Return a text table of validation and test metrics for every model."""
+    lines = [f"chosen model: {bundle.get('chosen_model_name', 'n/a')}"]
+    lines.append(
+        f"{'model':<24}{'split':>9}{'log-loss':>10}{'brier':>8}"
+        f"{'accuracy':>10}{'roc auc':>9}"
+    )
+    for name, scores in bundle.get("comparison", {}).items():
+        if name == "references":
+            for reference_name, reference_scores in scores.items():
+                lines.append(
+                    _metric_row(f"ref:{reference_name}", "test", reference_scores["test"])
+                )
+            continue
+        for split in ("validation", "test"):
+            if split in scores:
+                lines.append(_metric_row(name, split, scores[split]))
+    return "\n".join(lines)
+
+
+def format_reliability_table(table):
+    """Return a text table of calibration buckets and the ECE."""
+    lines = [f"{'bucket':<10}{'count':>8}{'mean p':>10}{'actual':>10}"]
+    for row in table.get("buckets", []):
+        lines.append(
+            f"{row['bucket']:<10}{row['count']:>8}"
+            f"{_number(row['mean_probability'], 3):>10}"
+            f"{_number(row['actual_success_rate'], 3):>10}"
+        )
+    ece = table.get("expected_calibration_error")
+    lines.append(f"expected calibration error: {_number(ece, 3)}")
+    return "\n".join(lines)

@@ -15,6 +15,7 @@ from app.gateways.failure_reasons import (
 from app.gateways.gateway import normalize_payment_method
 from app.gateways.payment_status import FAILED, PENDING, SUCCESS, UNKNOWN
 from app.gateways.performance import GatewayPerformance
+from app.simulation.context import simulated_hour
 from config.simulation_config import (
     CUSTOMER_INSUFFICIENT_FUNDS_PROBABILITY,
     CUSTOMER_WRONG_UPI_PIN_PROBABILITY,
@@ -54,6 +55,7 @@ class GatewaySimulator:
         wrong_upi_pin_probability=CUSTOMER_WRONG_UPI_PIN_PROBABILITY,
         timeout_verify_delay_seconds=TIMEOUT_VERIFY_DELAY_SECONDS,
         schedule=None,
+        context_effects=None,
     ):
         if not isinstance(pending_probability, (int, float)):
             raise TypeError("pending_probability must be a number.")
@@ -99,6 +101,8 @@ class GatewaySimulator:
             raise ValueError("timeout_verify_delay_seconds must be greater than 0.")
         if schedule is not None and clock is None:
             raise ValueError("A simulated clock is required when a schedule is provided.")
+        if context_effects is not None and clock is None:
+            raise ValueError("A simulated clock is required when context effects are enabled.")
 
         self.gateway = gateway
         self.clock = clock
@@ -114,17 +118,19 @@ class GatewaySimulator:
         self.wrong_upi_pin_probability = float(wrong_upi_pin_probability)
         self.timeout_verify_delay_seconds = float(timeout_verify_delay_seconds)
         self.schedule = schedule
+        self.context_effects = context_effects
         # Each simulator has its own seeded RNG so runs are reproducible.
         self._seed = seed
         self._rng = random.Random(seed)
         self._pending_payments = {}
 
-    def process_payment(self, payment_method, amount):
+    def process_payment(self, payment_method, amount, bank=None):
         """Start a payment and return its current result.
 
         Every result has the same keys. A pending or UNKNOWN result contains a
         transaction_id. Its final outcome is kept private until the simulated
-        clock reaches its resolution time.
+        clock reaches its resolution time. `bank` is optional context that is
+        only used when context effects are enabled.
         """
         # Apply any scheduled performance changes that are due.
         if self.schedule is not None:
@@ -157,6 +163,15 @@ class GatewaySimulator:
 
         # Read the live success rate for this method from runtime performance.
         success_rate = self.performance.get_success_rate(canonical_method)
+
+        # Optionally adjust the success probability for this payment's context.
+        # This changes only the number the roll is compared with, never the draws.
+        if self.context_effects is not None:
+            multiplier = self.context_effects.multiplier(
+                self.gateway.gateway_id, bank, simulated_hour(self.clock), amount
+            )
+            success_rate = min(max(success_rate * multiplier, 0.0), 1.0)
+
         is_upi = canonical_method == "UPI"
 
         # Customer-side failures are independent of the gateway: a confirmed
