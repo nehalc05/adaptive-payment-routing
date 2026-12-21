@@ -9,8 +9,9 @@ The finished system aims to choose a payment gateway based on signals such as su
 - **Phase 1 - Initial setup (completed)**
 - **Phase 2 - Simulator completion (completed)**
 - **Phase 3 - Baseline routers and fair evaluation (completed)**
+- **Phase 4 - ML success predictor (completed)**
 
-The next planned work is the ML predictor, Thompson Sampling and CUSUM detection.
+The next planned work is Thompson Sampling and CUSUM detection.
 
 ## What is implemented
 
@@ -25,11 +26,14 @@ The next planned work is the ML predictor, Thompson Sampling and CUSUM detection
 - **Fresh worlds** - `build_world(seed)` creates fully isolated, reproducible simulation runs with per-gateway seeds.
 - **Baseline routers** - random, round-robin and static rules behind one `Router` interface.
 - **Fair evaluation** - deterministic payment stream, two scenarios, metrics, and a benchmark that gives every router its own fresh world.
-- **Demo and benchmark** - `app/main.py` shows the simulator; `app/benchmark_baselines.py` produces the results tables.
+- **Context effects** - optional bank, hour and amount multipliers on a gateway's success probability (opt-in; off by default).
+- **ML success predictor** - context-aware features (gateway, method, bank, hour bucket, amount band, crossed terms), two candidate models compared by validation log-loss, and calibration measured.
+- **ML-only router** - picks the gateway with the highest predicted success probability; it never learns.
+- **Demo and benchmarks** - `app/main.py` shows the simulator; `app/benchmark_baselines.py` and `app/benchmark_ml.py` produce the results tables.
 
 ## Planned (not implemented yet)
 
-The ML success predictor, Thompson Sampling, CUSUM change detection, retry rules with idempotency, the FastAPI backend, SQLite storage and the Streamlit dashboard.
+Thompson Sampling, CUSUM change detection, retry rules with idempotency, the FastAPI backend, SQLite storage and the Streamlit dashboard.
 
 ## Project structure
 
@@ -38,6 +42,7 @@ adaptive-payment-routing/
 ├── app/
 │   ├── __init__.py
 │   ├── benchmark_baselines.py      # one-command baseline benchmark
+│   ├── benchmark_ml.py             # ML vs baselines benchmark
 │   ├── main.py                     # simulator demo (not a router)
 │   ├── evaluation/
 │   │   ├── __init__.py
@@ -53,9 +58,17 @@ adaptive-payment-routing/
 │   │   ├── payment_status.py       # PENDING / SUCCESS / FAILED / UNKNOWN
 │   │   ├── performance.py          # runtime performance, outages
 │   │   └── simulator.py            # payment processing
+│   ├── ml/
+│   │   ├── __init__.py
+│   │   ├── dataset.py              # history collection and split
+│   │   ├── evaluate.py             # metrics, calibration, importances
+│   │   ├── features.py             # 102-column feature builder
+│   │   ├── predictor.py            # SuccessPredictor interface
+│   │   └── train.py                # candidate models + training
 │   ├── routing/
 │   │   ├── __init__.py
 │   │   ├── base.py                # Router interface
+│   │   ├── ml_router.py           # ML-only router
 │   │   ├── payment.py             # frozen Payment request
 │   │   ├── random_router.py
 │   │   ├── registry.py            # BASELINE_ROUTERS factories
@@ -64,18 +77,20 @@ adaptive-payment-routing/
 │   └── simulation/
 │       ├── __init__.py
 │       ├── clock.py                # SimulatedClock
+│       ├── context.py              # hour, buckets, bands, effects
 │       ├── runner.py               # tick loop helpers
 │       ├── schedule.py             # time-based performance events
 │       ├── seeds.py                # stable seed derivation
 │       └── world.py                # World + build_world
 ├── config/
 │   ├── __init__.py
+│   ├── context_config.py           # banks, day length, bands, effect rules
 │   ├── gateway_config.py           # GATEWAY_SPECS and shared objects
 │   └── simulation_config.py        # seed and simulation settings
 ├── data/                           # placeholder for generated data
 ├── docs/
 │   └── decision_log.md
-├── tests/                          # 22 test modules (unittest)
+├── tests/                          # 32 test modules (unittest)
 ├── .gitignore
 ├── README.md
 └── requirements.txt                # pinned dependencies (scikit-learn)
@@ -149,6 +164,27 @@ Two success rates are reported:
 - **`success_rate`** = successes / routed payments.
 - **`controllable_success_rate`** = successes / (routed - customer failures), because a router cannot influence customer-side failures.
 
+## Context and ML predictor
+
+Context effects are **opt-in** (`context_effects=None` by default). When enabled, a gateway's success probability is multiplied by every matching rule (clamped to 0-1); the six random draws never change.
+
+| Gateway | Condition | Multiplier |
+|---|---|---|
+| GW_A | bank HDFC | 0.82 |
+| GW_B | bank SBI | 0.80 |
+| GW_C | bank ICICI | 0.85 |
+| GW_D | bank AXIS | 0.85 |
+| GW_E | bank KOTAK | 0.85 |
+| GW_A | hour bucket evening | 0.90 |
+| GW_D | hour bucket evening | 0.88 |
+| GW_B | hour bucket night | 0.90 |
+| GW_E | amount band large | 0.85 |
+
+- A simulated day is **600 seconds** (300 payments at the 2-second tick), starting at hour 0.
+- The ML **label** means "the gateway did not fail" (1 for `SUCCESS`, 0 for `FAILED`). Customer failures are excluded, so the model estimates *controllable* success.
+- Data is split **70% train / 15% validation / 15% test**. The model is chosen by validation log-loss and then reported on test.
+- The model uses only the payment context and gateway identity - never live outage or recent-failure information.
+
 ## Determinism and draw order
 
 - The base `SEED = 42` lives in `config/simulation_config.py`.
@@ -165,6 +201,7 @@ From the project root, with the virtual environment:
 venv\Scripts\python.exe -m unittest discover -s tests -v
 venv\Scripts\python.exe -m app.main
 venv\Scripts\python.exe -m app.benchmark_baselines
+venv\Scripts\python.exe -m app.benchmark_ml
 ```
 
 ## Requirements
