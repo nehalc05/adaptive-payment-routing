@@ -26,7 +26,8 @@ def run_window(world):
 
 def main():
     """Run the three time windows and print a success table."""
-    world = build_world(seed=42)
+    # Context effects are off so the demo stays focused on outages and degradation.
+    world = build_world(seed=42, context_effects=None)
 
     # Schedule, in seconds from the clock start:
     # - GW_B is down from t=60 to t=180.

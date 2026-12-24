@@ -10,8 +10,9 @@ The finished system aims to choose a payment gateway based on signals such as su
 - **Phase 2 - Simulator completion (completed)**
 - **Phase 3 - Baseline routers and fair evaluation (completed)**
 - **Phase 4 - ML success predictor (completed)**
+- **Phase 5 - Thompson Sampling (completed)**
 
-The next planned work is Thompson Sampling and CUSUM detection.
+The next planned work is CUSUM detection.
 
 ## What is implemented
 
@@ -23,17 +24,19 @@ The next planned work is Thompson Sampling and CUSUM detection.
 - **Customer failures** - insufficient funds and wrong UPI PIN, independent of the gateway.
 - **Dynamic gateway performance** - per-method success rates, degradation, recovery and outages (`GATEWAY_ERROR` or `TIMEOUT`).
 - **Time-based schedule** - performance changes and outages applied automatically as the clock advances.
-- **Fresh worlds** - `build_world(seed)` creates fully isolated, reproducible simulation runs with per-gateway seeds.
+- **Fresh worlds** - `build_world(seed)` creates fully isolated, reproducible simulation runs with per-gateway seeds and context effects enabled by default.
 - **Baseline routers** - random, round-robin and static rules behind one `Router` interface.
 - **Fair evaluation** - deterministic payment stream, two scenarios, metrics, and a benchmark that gives every router its own fresh world.
-- **Context effects** - optional bank, hour and amount multipliers on a gateway's success probability (opt-in; off by default).
+- **Context effects** - bank, hour and amount multipliers on a gateway's success probability, enabled by default in `build_world` (pass `context_effects=None` to disable).
 - **ML success predictor** - context-aware features (gateway, method, bank, hour bucket, amount band, crossed terms), two candidate models compared by validation log-loss, and calibration measured.
 - **ML-only router** - picks the gateway with the highest predicted success probability; it never learns.
-- **Demo and benchmarks** - `app/main.py` shows the simulator; `app/benchmark_baselines.py` and `app/benchmark_ml.py` produce the results tables.
+- **Thompson Sampling routers** - `bandit_only` uses a flat prior and `ml_bandit` uses the ML estimate as a per-payment prior with a live per-gateway correction; both learn only from final controllable outcomes and discount old evidence.
+- **Bandit tooling** - optional decision and outcome logging, adaptation tests, a multi-seed six-router benchmark and a validation-seed tuning grid.
+- **Demo and benchmarks** - `app/main.py` shows the simulator; `app/benchmark_baselines.py`, `app/benchmark_ml.py` and `app/benchmark_bandit.py` produce the results tables; `app/tune_bandit.py` prints the tuning grid.
 
 ## Planned (not implemented yet)
 
-Thompson Sampling, CUSUM change detection, retry rules with idempotency, the FastAPI backend, SQLite storage and the Streamlit dashboard.
+CUSUM change detection, retry rules with idempotency, the FastAPI backend, SQLite storage and the Streamlit dashboard.
 
 ## Project structure
 
@@ -115,7 +118,7 @@ All values are illustrative and simulated - not real payment-provider statistics
 - **Outages** - `set_outage("GATEWAY_ERROR")` fails payments fast; `set_outage("TIMEOUT")` produces slow, unknown outcomes whose hidden result is a failure.
 - **Decision order** - after the six fixed draws: customer failure, then `GATEWAY_ERROR` outage, then timeout (`UNKNOWN`), then the gateway outcome, then pending. A customer failure is always a confirmed `FAILED`/`CUSTOMER` result.
 - **Schedule** - `PerformanceSchedule` holds timestamped events (`degrade`, `recover`, `set_success_rate`, `start_outage`, `end_outage`), including gradual degradation, and applies them exactly once in time order.
-- **Worlds** - `build_world(seed)` creates new gateways, performances, simulators, clock and schedule. `World.advance()` moves time, applies events and resolves due payments; `World.reset()` rewinds everything.
+- **Worlds** - `build_world(seed)` creates new gateways, performances, simulators, clock and schedule, with context effects enabled by default. `build_world(seed, context_effects=None)` disables them; `GatewaySimulator` itself still defaults to no effects. `World.advance()` moves time, applies events and resolves due payments; `World.reset()` rewinds everything.
 
 ### Statuses
 
@@ -166,7 +169,7 @@ Two success rates are reported:
 
 ## Context and ML predictor
 
-Context effects are **opt-in** (`context_effects=None` by default). When enabled, a gateway's success probability is multiplied by every matching rule (clamped to 0-1); the six random draws never change.
+Context effects are **enabled by default** in `build_world`; pass `context_effects=None` to disable them. `GatewaySimulator` itself still defaults to `None` (no effects). When enabled, a gateway's success probability is multiplied by every matching rule (clamped to 0-1); the six random draws never change. The simulator demo (`app/main.py`) disables context effects so it stays focused on outages and degradation.
 
 | Gateway | Condition | Multiplier |
 |---|---|---|
@@ -202,7 +205,11 @@ venv\Scripts\python.exe -m unittest discover -s tests -v
 venv\Scripts\python.exe -m app.main
 venv\Scripts\python.exe -m app.benchmark_baselines
 venv\Scripts\python.exe -m app.benchmark_ml
+venv\Scripts\python.exe -m app.benchmark_bandit
+venv\Scripts\python.exe -m app.tune_bandit
 ```
+
+`app.benchmark_baselines`, `app.benchmark_ml` and `app.benchmark_bandit` use bank-aware payments with the default context effects on, and the benchmark commands print whether context effects were enabled. `app.tune_bandit` prints the tuning grid on separate validation seeds.
 
 ## Requirements
 

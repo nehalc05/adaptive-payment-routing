@@ -1,4 +1,4 @@
-"""Tests for opt-in context effects in the simulator."""
+"""Tests for context effects in the simulator."""
 
 import unittest
 
@@ -33,7 +33,7 @@ class ContextSimulatorTests(unittest.TestCase):
     """Effects change only the probability, never the random draws."""
 
     def test_no_effects_is_backward_compatible(self):
-        world_plain = build_world(seed=42)
+        world_plain = build_world(seed=42, context_effects=None)
         world_explicit = build_world(seed=42, context_effects=None)
 
         plain_results = [
@@ -52,7 +52,7 @@ class ContextSimulatorTests(unittest.TestCase):
             self.assertEqual(plain._rng.getstate(), explicit._rng.getstate())
 
     def test_context_effects_do_not_consume_extra_draws(self):
-        world_plain = build_world(seed=42)
+        world_plain = build_world(seed=42, context_effects=None)
         world_effects = build_world(seed=42, context_effects=DEFAULT_CONTEXT_EFFECTS)
 
         for plain, effects in zip(world_plain.simulators, world_effects.simulators):
