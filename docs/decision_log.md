@@ -108,12 +108,15 @@ Short records of decisions made while building the Adaptive Payment Routing Syst
 - `stable` and `disruption` are the two minimal scenarios; the scenario library (Phase 8) adds the full set.
 - In `disruption`, GW_A degrades on **all methods** because it has the best configured success rate: a router that trusts the configuration keeps choosing it, which is exactly the weakness the adaptive routers must fix.
 
-## 19. Context effects are opt-in (Option B)
+## 19. Context effects are on by default in build_world
 
-- The simulator can apply optional bank, hour and amount multipliers to a gateway's success probability.
-- With `context_effects=None` (the default) nothing changes, so earlier results stay valid.
+- The simulator applies bank, hour and amount multipliers to a gateway's success probability.
+- `build_world` uses `DEFAULT_CONTEXT_EFFECTS` by default; pass `context_effects=None` explicitly to disable them.
+- `GatewaySimulator` itself still defaults to `context_effects=None`, and explicit `None` still disables effects.
 - The six random draws never change; only the probability they are compared with.
 - Effect table: GW_A/HDFC 0.82, GW_B/SBI 0.80, GW_C/ICICI 0.85, GW_D/AXIS 0.85, GW_E/KOTAK 0.85, GW_A/evening 0.90, GW_D/evening 0.88, GW_B/night 0.90, GW_E/large 0.85.
+- `app/benchmark_baselines` uses bank-aware payments with effects on; `app/main.py` passes `context_effects=None` to stay focused on outages and degradation.
+- Evaluation results report `context_effects`, and both benchmark printouts state whether context effects were enabled.
 
 ## 20. Compressed simulated day
 

@@ -5,6 +5,7 @@ from app.evaluation.metrics import summarize
 from app.evaluation.payments import generate_payments
 from app.evaluation.report import (
     format_comparison,
+    format_context_effects,
     format_gateway_share,
     format_model_comparison,
     format_reliability_table,
@@ -53,12 +54,15 @@ def main(training_count=20000, payment_count=2000):
         )
         print()
         print(f"Scenario: {name}")
+        context_effects = next(iter(runs.values()))["context_effects"]
+        print(format_context_effects(context_effects))
         print(format_comparison(runs))
 
         early_runs = {
             label: {
                 "records": run["records"][:EARLY_PAYMENT_COUNT],
                 "metrics": summarize(run["records"][:EARLY_PAYMENT_COUNT]),
+                "context_effects": run["context_effects"],
             }
             for label, run in runs.items()
         }

@@ -64,7 +64,8 @@ def run_evaluation(
 ):
     """Run one router over the payments and return its records and metrics.
 
-    Returns {"router": name, "records": [...], "metrics": {...}}.
+    Returns {"router": name, "context_effects": bool, "records": [...],
+    "metrics": {...}}.
     """
     if isinstance(tick_seconds, bool) or not isinstance(tick_seconds, (int, float)):
         raise TypeError("tick_seconds must be a number.")
@@ -75,6 +76,9 @@ def run_evaluation(
     payments = tuple(payments)
 
     world = build_world(seed=seed, **world_options)
+    context_effects = any(
+        simulator.context_effects is not None for simulator in world.simulators
+    )
     if scenario is not None:
         scenario(world, len(payments) * tick_seconds)
 
@@ -127,6 +131,7 @@ def run_evaluation(
 
     return {
         "router": router.name,
+        "context_effects": context_effects,
         "records": records,
         "metrics": summarize(records),
     }

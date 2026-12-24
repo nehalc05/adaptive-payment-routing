@@ -35,6 +35,11 @@ def format_comparison(runs):
     return "\n".join(lines)
 
 
+def format_context_effects(enabled):
+    """Return a one-line label saying whether context effects were enabled."""
+    return f"Context effects: {'enabled' if enabled else 'disabled'}"
+
+
 def format_gateway_share(runs):
     """Return a table of routed payments per gateway for each router."""
     gateway_ids = sorted(

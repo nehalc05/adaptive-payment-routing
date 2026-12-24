@@ -5,6 +5,7 @@ from datetime import datetime
 from app.gateways.performance import GatewayPerformance
 from app.gateways.simulator import GatewaySimulator
 from app.simulation.clock import SimulatedClock
+from app.simulation.context import DEFAULT_CONTEXT_EFFECTS
 from app.simulation.schedule import PerformanceSchedule
 from app.simulation.seeds import derive_seed
 from config.gateway_config import (
@@ -59,12 +60,13 @@ def build_world(
     pending_probability=PENDING_PROBABILITY,
     pending_delay_seconds=PENDING_DELAY_SECONDS,
     start_time=None,
-    context_effects=None,
+    context_effects=DEFAULT_CONTEXT_EFFECTS,
 ):
     """Create an entirely new world from GATEWAY_SPECS.
 
-    The same seed always produces the same behaviour, and separate worlds
-    never share objects.
+    Context effects are enabled by default; pass context_effects=None to
+    disable them. The same seed always produces the same behaviour, and
+    separate worlds never share objects.
     """
     if start_time is None:
         start_time = datetime(2025, 1, 1, 9, 0)

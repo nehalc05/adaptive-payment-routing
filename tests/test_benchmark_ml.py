@@ -19,6 +19,7 @@ class BenchmarkMLTests(unittest.TestCase):
 
         self.assertIn("Scenario: stable", text)
         self.assertIn("Scenario: disruption", text)
+        self.assertIn("Context effects: enabled", text)
         for router in ("random", "round_robin", "static_rules", "ml_only"):
             self.assertIn(router, text)
         self.assertIn("First 500 payments:", text)

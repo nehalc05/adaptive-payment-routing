@@ -12,7 +12,11 @@ class IntegrationTests(unittest.TestCase):
 
     def _run_scenario(self, seed):
         """Run the same scenario and return (all results, resolved results)."""
-        world = build_world(seed=seed, pending_probability=1.0)
+        # Context effects are off so the configured success rates (1.0 here)
+        # stay the only thing deciding gateway outcomes in this test.
+        world = build_world(
+            seed=seed, pending_probability=1.0, context_effects=None
+        )
 
         # This scenario is not about customer failures: disable them so the
         # timeout and pending paths are exercised reliably.
