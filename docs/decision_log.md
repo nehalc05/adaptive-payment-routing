@@ -153,3 +153,42 @@ Short records of decisions made while building the Adaptive Payment Routing Syst
 
 - `record_result` does nothing: the ML router uses a fixed offline estimate.
 - Learning from live results belongs to the bandit phase.
+
+## 27. One bandit arm per gateway with an ML-informed live correction
+
+- Each gateway keeps three discounted numbers: `S` (observed successes), `M` (sum of the ML expected probabilities for payments sent there) and `N` (count).
+- `n = PRIOR_STRENGTH + N`, and `posterior mean = clip(p_expected + (S - M) / n, PROB_FLOOR, PROB_CEIL)`.
+- The ML estimate supplies per-payment context while the live correction `(S - M) / n` is shared per gateway. This is not a full contextual bandit.
+
+## 28. Prior strength and discount
+
+- **Values:** `PRIOR_STRENGTH = 20.0`, `DISCOUNT = 0.995`.
+- **Validation:** on seeds 1000 to 1004 with 2000 payments per run, this grid point reached 90.99% stable and 84.91% disruption full-run controllable success (average 87.95%); first-500 results were 91.08% stable and 89.96% disruption.
+- **Reason:** the validation grid was advisory and no replacement constants were selected, so the Step 1 defaults remain in force.
+
+## 29. Only final controllable outcomes update the bandit
+
+- Customer failures and unroutable payments never update the bandit.
+- `PENDING` and `UNKNOWN` results do not update until the final `SUCCESS` or gateway `FAILED` result arrives.
+- Duplicate callbacks and unknown payment ids are ignored.
+
+## 30. Discounting is applied only to the gateway being updated
+
+- When a gateway receives an outcome, only that gateway's `S`, `M` and `N` are multiplied by `DISCOUNT` before the new evidence is added.
+- Other gateways are not decayed.
+- `reset(gateway_id)` clears only that gateway back to zeros and is available for CUSUM later.
+
+## 31. Bandit-only mode uses a flat prior
+
+- `bandit_only` uses `BANDIT_ONLY_PRIOR_MEAN = 0.5` for every gateway and payment, and never receives or calls a predictor.
+- `ml_bandit` requires a predictor and uses its per-payment, per-gateway probability as `p_expected`.
+
+## 32. Cost and latency are not in the bandit score yet
+
+- Phase 5 selects on learned success probability only.
+- The simulator records fees and latency, but the bandit score does not include them; adding cost and latency terms is deferred.
+
+## 33. Evaluation and validation seeds
+
+- The multi-seed benchmark uses evaluation seeds 42 to 51 (10 seeds) with 2000 payments per run and both scenarios; the ML model is trained once per evaluation seed using `derive_seed(seed, "ml_training")`.
+- Tuning uses validation seeds 1000 to 1004, which do not overlap evaluation seeds 42 to 51 or any training seed derived from them.

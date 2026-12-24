@@ -10,8 +10,9 @@ The finished system aims to choose a payment gateway based on signals such as su
 - **Phase 2 - Simulator completion (completed)**
 - **Phase 3 - Baseline routers and fair evaluation (completed)**
 - **Phase 4 - ML success predictor (completed)**
+- **Phase 5 - Thompson Sampling (completed)**
 
-The next planned work is Thompson Sampling and CUSUM detection.
+The next planned work is CUSUM detection.
 
 ## What is implemented
 
@@ -29,11 +30,13 @@ The next planned work is Thompson Sampling and CUSUM detection.
 - **Context effects** - bank, hour and amount multipliers on a gateway's success probability, enabled by default in `build_world` (pass `context_effects=None` to disable).
 - **ML success predictor** - context-aware features (gateway, method, bank, hour bucket, amount band, crossed terms), two candidate models compared by validation log-loss, and calibration measured.
 - **ML-only router** - picks the gateway with the highest predicted success probability; it never learns.
-- **Demo and benchmarks** - `app/main.py` shows the simulator; `app/benchmark_baselines.py` and `app/benchmark_ml.py` produce the results tables.
+- **Thompson Sampling routers** - `bandit_only` uses a flat prior and `ml_bandit` uses the ML estimate as a per-payment prior with a live per-gateway correction; both learn only from final controllable outcomes and discount old evidence.
+- **Bandit tooling** - optional decision and outcome logging, adaptation tests, a multi-seed six-router benchmark and a validation-seed tuning grid.
+- **Demo and benchmarks** - `app/main.py` shows the simulator; `app/benchmark_baselines.py`, `app/benchmark_ml.py` and `app/benchmark_bandit.py` produce the results tables; `app/tune_bandit.py` prints the tuning grid.
 
 ## Planned (not implemented yet)
 
-Thompson Sampling, CUSUM change detection, retry rules with idempotency, the FastAPI backend, SQLite storage and the Streamlit dashboard.
+CUSUM change detection, retry rules with idempotency, the FastAPI backend, SQLite storage and the Streamlit dashboard.
 
 ## Project structure
 
@@ -202,9 +205,11 @@ venv\Scripts\python.exe -m unittest discover -s tests -v
 venv\Scripts\python.exe -m app.main
 venv\Scripts\python.exe -m app.benchmark_baselines
 venv\Scripts\python.exe -m app.benchmark_ml
+venv\Scripts\python.exe -m app.benchmark_bandit
+venv\Scripts\python.exe -m app.tune_bandit
 ```
 
-`app.benchmark_baselines` uses bank-aware payments with the default context effects on, and both benchmark commands print whether context effects were enabled.
+`app.benchmark_baselines`, `app.benchmark_ml` and `app.benchmark_bandit` use bank-aware payments with the default context effects on, and the benchmark commands print whether context effects were enabled. `app.tune_bandit` prints the tuning grid on separate validation seeds.
 
 ## Requirements
 
