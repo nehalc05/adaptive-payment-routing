@@ -50,8 +50,9 @@ def _handle_resolved(resolved_results, open_records, router):
         record["failure_category"] = result["failure_category"]
         record["transaction_fee"] = result["transaction_fee"]
 
-        # Learning routers see the final outcome too.
-        router.record_result(result)
+        # Learning routers see the final outcome too, with the payment id
+        # attached so they can match it to the earlier routing decision.
+        router.record_result({**result, "payment_id": record["payment_id"]})
 
 
 def run_evaluation(
@@ -117,7 +118,9 @@ def run_evaluation(
         record["failure_category"] = result["failure_category"]
         record["latency_ms"] = result["latency_ms"]
         record["transaction_fee"] = result["transaction_fee"]
-        router.record_result(result)
+        # Include the payment id so learning routers can match the result to
+        # the decision they made for this payment.
+        router.record_result({**result, "payment_id": payment.payment_id})
 
         if result["status"] in (PENDING, UNKNOWN):
             open_records[(gateway_id, result["transaction_id"])] = record
