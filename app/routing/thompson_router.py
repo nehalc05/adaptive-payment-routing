@@ -75,6 +75,31 @@ class OutcomeTrace:
         }
 
 
+@dataclass(frozen=True)
+class AlarmTrace:
+    """One CUSUM alarm and the action the router took for it."""
+
+    payment_id: str
+    gateway_id: str
+    direction: str
+    statistic: float
+    run_length: int
+    outcome_index: int
+    action: str
+
+    def to_dict(self):
+        """Return a JSON-serialisable copy, rounding floats to 6 decimals."""
+        return {
+            "payment_id": self.payment_id,
+            "gateway_id": self.gateway_id,
+            "direction": self.direction,
+            "statistic": round(self.statistic, 6),
+            "run_length": self.run_length,
+            "outcome_index": self.outcome_index,
+            "action": self.action,
+        }
+
+
 class ThompsonRouter(Router):
     """Chooses a gateway by sampling from its live posterior.
 
@@ -123,6 +148,7 @@ class ThompsonRouter(Router):
         self.decisions = []
         self.outcomes = []
         self.alarms = []
+        self._outcome_index = 0
         self.last_decision = None
 
     def select(self, payment, candidates):
@@ -222,17 +248,34 @@ class ThompsonRouter(Router):
         alarm = self.cusum_detector.update(gateway_id, expected, outcome)
         if alarm is None:
             return
+        action = "reset" if alarm.direction == "down" else "logged_only"
         self.alarms.append(
-            {
-                "payment_id": payment_id,
-                "gateway_id": alarm.gateway_id,
-                "direction": alarm.direction,
-                "statistic": round(alarm.statistic, 6),
-                "run_length": alarm.run_length,
-            }
+            AlarmTrace(
+                payment_id=payment_id,
+                gateway_id=alarm.gateway_id,
+                direction=alarm.direction,
+                statistic=alarm.statistic,
+                run_length=alarm.run_length,
+                outcome_index=self._outcome_index,
+                action=action,
+            )
         )
         if alarm.direction == "down":
             self.bandit.reset(gateway_id)
+
+    def get_alarms(self):
+        """Return the recorded CUSUM alarms as a read-only tuple."""
+        return tuple(self.alarms)
+
+    def alarm_summary(self):
+        """Return alarm counts per gateway and direction."""
+        summary = {}
+        for alarm in self.alarms:
+            counts = summary.setdefault(
+                alarm.gateway_id, {"down": 0, "up": 0}
+            )
+            counts[alarm.direction] = counts.get(alarm.direction, 0) + 1
+        return summary
 
     def record_result(self, result):
         """Learn from a final success or gateway failure, once per payment."""
@@ -257,6 +300,7 @@ class ThompsonRouter(Router):
         gateway_id, expected = routed
         if status == SUCCESS:
             self.bandit.update(gateway_id, 1, expected)
+            self._outcome_index += 1
             self._apply_cusum(payment_id, gateway_id, expected, 1)
             self._append_outcome(
                 payment_id, gateway_id, status, True, "success: updated"
@@ -277,6 +321,7 @@ class ThompsonRouter(Router):
             return None
 
         self.bandit.update(gateway_id, 0, expected)
+        self._outcome_index += 1
         self._apply_cusum(payment_id, gateway_id, expected, 0)
         self._append_outcome(
             payment_id, gateway_id, status, True, "gateway failure: updated"

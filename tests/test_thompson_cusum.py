@@ -1,5 +1,6 @@
 """Tests for wiring the CUSUM detector into ThompsonRouter."""
 
+import json
 import unittest
 
 from app.evaluation.evaluator import run_evaluation
@@ -250,20 +251,24 @@ class ThompsonCusumWiringTests(unittest.TestCase):
         self.assertEqual(len(router.alarms), 1)
         alarm = router.alarms[0]
         self.assertEqual(
-            set(alarm),
+            set(alarm.to_dict()),
             {
                 "payment_id",
                 "gateway_id",
                 "direction",
                 "statistic",
                 "run_length",
+                "outcome_index",
+                "action",
             },
         )
-        self.assertEqual(alarm["payment_id"], "p1")
-        self.assertEqual(alarm["gateway_id"], "GW_A")
-        self.assertEqual(alarm["direction"], "down")
-        self.assertAlmostEqual(alarm["statistic"], 1.4)
-        self.assertEqual(alarm["run_length"], 2)
+        self.assertEqual(alarm.payment_id, "p1")
+        self.assertEqual(alarm.gateway_id, "GW_A")
+        self.assertEqual(alarm.direction, "down")
+        self.assertAlmostEqual(alarm.statistic, 1.4)
+        self.assertEqual(alarm.run_length, 2)
+        self.assertEqual(alarm.outcome_index, 2)
+        self.assertEqual(alarm.action, "reset")
 
         self.assertEqual(router.bandit.evidence("GW_A"), (0.0, 0.0, 0.0))
         self.assertEqual(router.bandit.evidence("GW_B"), gw_b_evidence)
@@ -301,11 +306,13 @@ class ThompsonCusumWiringTests(unittest.TestCase):
 
         self.assertEqual(len(router.alarms), 1)
         alarm = router.alarms[0]
-        self.assertEqual(alarm["payment_id"], "p10")
-        self.assertEqual(alarm["gateway_id"], "GW_A")
-        self.assertEqual(alarm["direction"], "up")
-        self.assertAlmostEqual(alarm["statistic"], 1.1)
-        self.assertEqual(alarm["run_length"], 11)
+        self.assertEqual(alarm.payment_id, "p10")
+        self.assertEqual(alarm.gateway_id, "GW_A")
+        self.assertEqual(alarm.direction, "up")
+        self.assertAlmostEqual(alarm.statistic, 1.1)
+        self.assertEqual(alarm.run_length, 11)
+        self.assertEqual(alarm.outcome_index, 11)
+        self.assertEqual(alarm.action, "logged_only")
 
         self.assertEvidenceAlmostEqual(
             router.bandit.evidence("GW_A"), (11.0, 8.8, 11.0)
@@ -505,6 +512,217 @@ class ThompsonCusumWiringTests(unittest.TestCase):
         self.assertEqual(len(created), 1)
         self.assertGreater(expected_updates, 0)
         self.assertEqual(len(detector.calls), expected_updates)
+
+
+class ThompsonCusumAlarmLoggingTests(unittest.TestCase):
+    """Alarms are structured, indexed, summarised and logging-neutral."""
+
+    def test_alarm_to_dict_is_json_safe_and_has_required_fields(self):
+        detector = CusumDetector(drift=0.1, threshold=1.0)
+        router = ThompsonRouter(
+            make_gateways(["GW_A"]),
+            "ml_bandit",
+            seed=42,
+            predictor=StubPredictor({"GW_A": 0.8}),
+            discount=1.0,
+            cusum_detector=detector,
+        )
+        for payment_id in ("p0", "p1"):
+            payment = make_payment(payment_id)
+            self.assertEqual(router.choose(payment), "GW_A")
+            router.record_result(gateway_failure_result(payment_id, "GW_A"))
+
+        alarms = router.get_alarms()
+        self.assertIsInstance(alarms, tuple)
+        self.assertEqual(len(alarms), 1)
+        alarm = alarms[0]
+        payload = alarm.to_dict()
+
+        self.assertEqual(json.loads(json.dumps(payload)), payload)
+        self.assertEqual(
+            set(payload),
+            {
+                "payment_id",
+                "gateway_id",
+                "direction",
+                "statistic",
+                "run_length",
+                "outcome_index",
+                "action",
+            },
+        )
+        self.assertEqual(payload["payment_id"], "p1")
+        self.assertEqual(payload["gateway_id"], "GW_A")
+        self.assertEqual(payload["direction"], "down")
+        self.assertEqual(payload["statistic"], round(payload["statistic"], 6))
+        self.assertAlmostEqual(payload["statistic"], 1.4)
+        self.assertEqual(payload["run_length"], 2)
+        self.assertEqual(payload["outcome_index"], 2)
+        self.assertEqual(payload["action"], "reset")
+
+        with self.assertRaises(TypeError):
+            alarms[0] = None
+
+    def test_action_matches_direction(self):
+        detector = CusumDetector(drift=0.1, threshold=0.05)
+        router = ThompsonRouter(
+            make_gateways(["GW_A"]),
+            "ml_bandit",
+            seed=42,
+            predictor=StubPredictor({"GW_A": 0.8}),
+            discount=1.0,
+            cusum_detector=detector,
+        )
+
+        failed = make_payment("p0")
+        self.assertEqual(router.choose(failed), "GW_A")
+        router.record_result(gateway_failure_result(failed.payment_id, "GW_A"))
+
+        succeeded = make_payment("p1")
+        self.assertEqual(router.choose(succeeded), "GW_A")
+        router.record_result(success_result(succeeded.payment_id, "GW_A"))
+
+        alarms = router.get_alarms()
+        self.assertEqual(
+            [alarm.direction for alarm in alarms], ["down", "up"]
+        )
+        self.assertEqual([alarm.action for alarm in alarms], ["reset", "logged_only"])
+        self.assertEqual([alarm.outcome_index for alarm in alarms], [1, 2])
+        self.assertAlmostEqual(router.bandit.evidence("GW_A")[0], 1.0)
+
+    def test_outcome_index_ignores_customer_failures_and_duplicates(self):
+        detector = CusumDetector(drift=0.1, threshold=0.05)
+        router = ThompsonRouter(
+            make_gateways(["GW_A"]),
+            "ml_bandit",
+            seed=42,
+            predictor=StubPredictor({"GW_A": 0.8}),
+            discount=1.0,
+            cusum_detector=detector,
+        )
+
+        customer = make_payment("customer")
+        self.assertEqual(router.choose(customer), "GW_A")
+        router.record_result(
+            {
+                "payment_id": customer.payment_id,
+                "gateway_id": "GW_A",
+                "status": "FAILED",
+                "failure_category": "CUSTOMER",
+                "failure_reason": "INSUFFICIENT_FUNDS",
+            }
+        )
+
+        first = make_payment("p1")
+        self.assertEqual(router.choose(first), "GW_A")
+        first_result = success_result(first.payment_id, "GW_A")
+        router.record_result(first_result)
+        router.record_result(first_result)
+
+        second = make_payment("p2")
+        self.assertEqual(router.choose(second), "GW_A")
+        router.record_result(gateway_failure_result(second.payment_id, "GW_A"))
+
+        third = make_payment("p3")
+        self.assertEqual(router.choose(third), "GW_A")
+        third_result = gateway_failure_result(third.payment_id, "GW_A")
+        router.record_result(third_result)
+        router.record_result(third_result)
+
+        alarms = router.get_alarms()
+        self.assertEqual(
+            [(alarm.payment_id, alarm.outcome_index) for alarm in alarms],
+            [("p1", 1), ("p2", 2), ("p3", 3)],
+        )
+        self.assertEqual(
+            [alarm.direction for alarm in alarms], ["up", "down", "down"]
+        )
+
+    def test_alarm_summary_counts_and_is_empty_with_no_alarms(self):
+        detector = CusumDetector(drift=0.1, threshold=0.05)
+        router = ThompsonRouter(
+            make_gateways(["GW_A", "GW_B"]),
+            "ml_bandit",
+            seed=42,
+            predictor=StubPredictor({"GW_A": 0.8, "GW_B": 0.6}),
+            discount=1.0,
+            cusum_detector=detector,
+        )
+        self.assertEqual(router.alarm_summary(), {})
+
+        gw_a_payment = Payment(
+            "a0", "Net Banking", 500, bank="HDFC", hour=12
+        )
+        gw_b_payment = Payment(
+            "b0", "Cards", 150000, bank="HDFC", hour=12
+        )
+
+        for index, (payment, result) in enumerate(
+            [
+                (gw_a_payment, gateway_failure_result("a0", "GW_A")),
+                (
+                    Payment("a1", "Net Banking", 500, bank="HDFC", hour=12),
+                    gateway_failure_result("a1", "GW_A"),
+                ),
+                (
+                    Payment("a2", "Net Banking", 500, bank="HDFC", hour=12),
+                    success_result("a2", "GW_A"),
+                ),
+                (gw_b_payment, gateway_failure_result("b0", "GW_B")),
+            ]
+        ):
+            expected_gateway = "GW_B" if index == 3 else "GW_A"
+            self.assertEqual(router.choose(payment), expected_gateway)
+            router.record_result(result)
+
+        self.assertEqual(
+            router.alarm_summary(),
+            {
+                "GW_A": {"down": 2, "up": 1},
+                "GW_B": {"down": 1, "up": 0},
+            },
+        )
+        self.assertEqual(len(router.get_alarms()), 4)
+
+    def test_keep_log_on_and_off_give_identical_alarms_and_choices(self):
+        probabilities = {gateway_id: 0.8 for gateway_id in GATEWAY_IDS}
+        logged = ThompsonRouter(
+            make_gateways(),
+            "ml_bandit",
+            seed=42,
+            predictor=StubPredictor(probabilities),
+            discount=1.0,
+            keep_log=True,
+            cusum_detector=CusumDetector(drift=0.1, threshold=0.05),
+        )
+        silent = ThompsonRouter(
+            make_gateways(),
+            "ml_bandit",
+            seed=42,
+            predictor=StubPredictor(probabilities),
+            discount=1.0,
+            keep_log=False,
+            cusum_detector=CusumDetector(drift=0.1, threshold=0.05),
+        )
+        payments = [make_payment(f"log{i}") for i in range(20)]
+
+        logged_choices = route_alternating(logged, payments)
+        silent_choices = route_alternating(silent, payments)
+
+        self.assertEqual(logged_choices, silent_choices)
+        self.assertGreater(len(logged.get_alarms()), 0)
+        self.assertEqual(logged.get_alarms(), silent.get_alarms())
+        self.assertEqual(
+            [alarm.to_dict() for alarm in logged.get_alarms()],
+            [alarm.to_dict() for alarm in silent.get_alarms()],
+        )
+        self.assertEqual(
+            evidence_snapshot(logged), evidence_snapshot(silent)
+        )
+        self.assertEqual(logged._rng.getstate(), silent._rng.getstate())
+        self.assertEqual(logged.decisions == [], False)
+        self.assertEqual(silent.decisions, [])
+        self.assertEqual(silent.outcomes, [])
 
 
 if __name__ == "__main__":
