@@ -94,6 +94,7 @@ class ThompsonRouter(Router):
         prior_strength=PRIOR_STRENGTH,
         discount=DISCOUNT,
         keep_log=False,
+        cusum_detector=None,
     ):
         """Create a fresh router with its own bandit state and RNG."""
         if mode not in self.MODES:
@@ -118,8 +119,10 @@ class ThompsonRouter(Router):
         # payment_id -> (chosen gateway_id, expected probability used).
         self._routed = {}
         self.keep_log = keep_log
+        self.cusum_detector = cusum_detector
         self.decisions = []
         self.outcomes = []
+        self.alarms = []
         self.last_decision = None
 
     def select(self, payment, candidates):
@@ -212,6 +215,25 @@ class ThompsonRouter(Router):
             )
         )
 
+    def _apply_cusum(self, payment_id, gateway_id, expected, outcome):
+        """Feed one bandit update to CUSUM and act on any resulting alarm."""
+        if self.cusum_detector is None:
+            return
+        alarm = self.cusum_detector.update(gateway_id, expected, outcome)
+        if alarm is None:
+            return
+        self.alarms.append(
+            {
+                "payment_id": payment_id,
+                "gateway_id": alarm.gateway_id,
+                "direction": alarm.direction,
+                "statistic": round(alarm.statistic, 6),
+                "run_length": alarm.run_length,
+            }
+        )
+        if alarm.direction == "down":
+            self.bandit.reset(gateway_id)
+
     def record_result(self, result):
         """Learn from a final success or gateway failure, once per payment."""
         status = result.get("status")
@@ -235,6 +257,7 @@ class ThompsonRouter(Router):
         gateway_id, expected = routed
         if status == SUCCESS:
             self.bandit.update(gateway_id, 1, expected)
+            self._apply_cusum(payment_id, gateway_id, expected, 1)
             self._append_outcome(
                 payment_id, gateway_id, status, True, "success: updated"
             )
@@ -254,6 +277,7 @@ class ThompsonRouter(Router):
             return None
 
         self.bandit.update(gateway_id, 0, expected)
+        self._apply_cusum(payment_id, gateway_id, expected, 0)
         self._append_outcome(
             payment_id, gateway_id, status, True, "gateway failure: updated"
         )
