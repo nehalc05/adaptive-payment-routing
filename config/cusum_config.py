@@ -1,8 +1,10 @@
 """Settings for the CUSUM change detector.
 
-These are untuned starting values for the standalone detector. They were not
-selected or fitted from benchmark results.
+Chosen from the validation-seed tuning grid (seeds 1000-1004):
+drift 0.05, threshold 6.0 and replay resets. They are fixed before
+running the evaluation-seed benchmark and must not be changed after it.
 """
 
 CUSUM_DRIFT = 0.05
-CUSUM_THRESHOLD = 4.0
+CUSUM_THRESHOLD = 6.0
+CUSUM_RESET_MODE = "replay"
