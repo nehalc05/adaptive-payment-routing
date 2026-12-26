@@ -18,6 +18,9 @@ from config.bandit_config import (
 from config.context_config import GATEWAY_IDS
 
 
+REPLAY_HISTORY_LIMIT = 100
+
+
 def _rounded_map(values):
     """Return a copy of a gateway -> float map rounded to 6 decimals."""
     return {gateway_id: round(value, 6) for gateway_id, value in values.items()}
@@ -75,6 +78,31 @@ class OutcomeTrace:
         }
 
 
+@dataclass(frozen=True)
+class AlarmTrace:
+    """One CUSUM alarm and the action the router took for it."""
+
+    payment_id: str
+    gateway_id: str
+    direction: str
+    statistic: float
+    run_length: int
+    outcome_index: int
+    action: str
+
+    def to_dict(self):
+        """Return a JSON-serialisable copy, rounding floats to 6 decimals."""
+        return {
+            "payment_id": self.payment_id,
+            "gateway_id": self.gateway_id,
+            "direction": self.direction,
+            "statistic": round(self.statistic, 6),
+            "run_length": self.run_length,
+            "outcome_index": self.outcome_index,
+            "action": self.action,
+        }
+
+
 class ThompsonRouter(Router):
     """Chooses a gateway by sampling from its live posterior.
 
@@ -84,6 +112,7 @@ class ThompsonRouter(Router):
     """
 
     MODES = ("ml_bandit", "bandit_only")
+    RESET_MODES = ("plain", "replay")
 
     def __init__(
         self,
@@ -94,6 +123,9 @@ class ThompsonRouter(Router):
         prior_strength=PRIOR_STRENGTH,
         discount=DISCOUNT,
         keep_log=False,
+        cusum_detector=None,
+        reset_mode="plain",
+        history_limit=REPLAY_HISTORY_LIMIT,
     ):
         """Create a fresh router with its own bandit state and RNG."""
         if mode not in self.MODES:
@@ -102,6 +134,16 @@ class ThompsonRouter(Router):
             raise ValueError("ml_bandit mode requires a predictor.")
         if mode == "bandit_only" and predictor is not None:
             raise ValueError("bandit_only mode must not receive a predictor.")
+        if reset_mode not in self.RESET_MODES:
+            raise ValueError(
+                f"reset_mode must be one of {self.RESET_MODES}."
+            )
+        if (
+            isinstance(history_limit, bool)
+            or not isinstance(history_limit, int)
+            or history_limit <= 0
+        ):
+            raise ValueError("history_limit must be a positive integer.")
 
         super().__init__(gateways)
         self.mode = mode
@@ -118,8 +160,14 @@ class ThompsonRouter(Router):
         # payment_id -> (chosen gateway_id, expected probability used).
         self._routed = {}
         self.keep_log = keep_log
+        self.cusum_detector = cusum_detector
+        self.reset_mode = reset_mode
+        self.history_limit = history_limit
+        self._history = {gateway_id: [] for gateway_id in GATEWAY_IDS}
         self.decisions = []
         self.outcomes = []
+        self.alarms = []
+        self._outcome_index = 0
         self.last_decision = None
 
     def select(self, payment, candidates):
@@ -212,6 +260,63 @@ class ThompsonRouter(Router):
             )
         )
 
+    def _record_history(self, gateway_id, expected, outcome):
+        """Append one learned outcome to the bounded replay history."""
+        if self.reset_mode != "replay":
+            return
+        history = self._history[gateway_id]
+        history.append((expected, outcome))
+        if len(history) > self.history_limit:
+            del history[: len(history) - self.history_limit]
+
+    def _replay_and_reset(self, gateway_id, run_length):
+        """Reset one gateway and replay its last run_length outcomes."""
+        history = self._history[gateway_id]
+        replay = history[-run_length:] if run_length > 0 else []
+        self.bandit.reset(gateway_id)
+        for expected, outcome in replay:
+            self.bandit.update(gateway_id, outcome, expected)
+        history.clear()
+
+    def _apply_cusum(self, payment_id, gateway_id, expected, outcome):
+        """Feed one bandit update to CUSUM and act on any resulting alarm."""
+        if self.cusum_detector is None:
+            return
+        alarm = self.cusum_detector.update(gateway_id, expected, outcome)
+        if alarm is None:
+            return
+        action = "reset" if alarm.direction == "down" else "logged_only"
+        self.alarms.append(
+            AlarmTrace(
+                payment_id=payment_id,
+                gateway_id=alarm.gateway_id,
+                direction=alarm.direction,
+                statistic=alarm.statistic,
+                run_length=alarm.run_length,
+                outcome_index=self._outcome_index,
+                action=action,
+            )
+        )
+        if alarm.direction == "down":
+            if self.reset_mode == "replay":
+                self._replay_and_reset(gateway_id, alarm.run_length)
+            else:
+                self.bandit.reset(gateway_id)
+
+    def get_alarms(self):
+        """Return the recorded CUSUM alarms as a read-only tuple."""
+        return tuple(self.alarms)
+
+    def alarm_summary(self):
+        """Return alarm counts per gateway and direction."""
+        summary = {}
+        for alarm in self.alarms:
+            counts = summary.setdefault(
+                alarm.gateway_id, {"down": 0, "up": 0}
+            )
+            counts[alarm.direction] = counts.get(alarm.direction, 0) + 1
+        return summary
+
     def record_result(self, result):
         """Learn from a final success or gateway failure, once per payment."""
         status = result.get("status")
@@ -235,6 +340,9 @@ class ThompsonRouter(Router):
         gateway_id, expected = routed
         if status == SUCCESS:
             self.bandit.update(gateway_id, 1, expected)
+            self._outcome_index += 1
+            self._record_history(gateway_id, expected, 1)
+            self._apply_cusum(payment_id, gateway_id, expected, 1)
             self._append_outcome(
                 payment_id, gateway_id, status, True, "success: updated"
             )
@@ -254,6 +362,9 @@ class ThompsonRouter(Router):
             return None
 
         self.bandit.update(gateway_id, 0, expected)
+        self._outcome_index += 1
+        self._record_history(gateway_id, expected, 0)
+        self._apply_cusum(payment_id, gateway_id, expected, 0)
         self._append_outcome(
             payment_id, gateway_id, status, True, "gateway failure: updated"
         )
