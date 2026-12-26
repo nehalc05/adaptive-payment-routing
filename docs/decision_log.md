@@ -192,3 +192,35 @@ Short records of decisions made while building the Adaptive Payment Routing Syst
 
 - The multi-seed benchmark uses evaluation seeds 42 to 51 (10 seeds) with 2000 payments per run and both scenarios; the ML model is trained once per evaluation seed using `derive_seed(seed, "ml_training")`.
 - Tuning uses validation seeds 1000 to 1004, which do not overlap evaluation seeds 42 to 51 or any training seed derived from them.
+
+## 34. Two-sided CUSUM on outcome minus expected probability
+
+- Each gateway keeps non-negative `down` and `up` CUSUM statistics, both starting at 0. The detector receives only the same final learned outcomes that update the bandit: `outcome = 1` for `SUCCESS` and `outcome = 0` for gateway `FAILED`, with the `p_expected` stored at routing time.
+- For `x = outcome - p_expected`, the update is `down = max(0, down - x - drift)` and `up = max(0, up - x - drift)`. `down` accumulates worse-than-expected outcomes; `up` accumulates better-than-expected outcomes.
+- A statistic strictly greater than `threshold` returns a frozen `Alarm(gateway_id, direction, statistic, run_length)` and resets only that gateway's detector state (both statistics and run counters) to zero. `run_length` counts consecutive updates with a positive statistic.
+- Customer failures, unroutable payments, duplicate callbacks and unknown payment ids never reach the detector. This keeps CUSUM aligned with controllable gateway performance and the bandit's evidence.
+
+## 35. "down" alarms reset the gateway; "up" alarms only log
+
+- A `down` alarm means the gateway is underperforming the expected probability. The router resets only that gateway's bandit state and records `action = "reset"`.
+- An `up` alarm means the gateway is outperforming the expectation. It is recorded with `action = "logged_only"` and changes neither the bandit state nor any other gateway.
+- Other gateways are never reset by an alarm, and every alarm is stored as a frozen `AlarmTrace` with payment id, gateway id, direction, statistic, run length, outcome index and action. The log is JSON-safe and `keep_log` does not change choices or state.
+- **Why:** stale positive evidence can keep a degraded gateway attractive, so a down alarm clears that gateway. Resetting on an up alarm would discard useful evidence when the gateway is doing better than expected, so up alarms are only observable.
+
+## 36. CUSUM reset modes: plain clears, replay re-seeds
+
+- `reset_mode="plain"` resets the alarmed gateway's bandit state to zeros.
+- `reset_mode="replay"` resets that gateway, then replays its most recent `run_length` learned outcomes from a bounded per-gateway history (`REPLAY_HISTORY_LIMIT = 100`) and clears the gateway's history. Only the alarmed gateway is affected; other gateways keep their state and history.
+- `ThompsonRouter` defaults to `reset_mode="plain"` for existing callers. The chosen configuration sets `CUSUM_RESET_MODE = "replay"` because recent outcomes describe the new regime better than a zeroed state, and the validation grid compared both modes.
+
+## 37. Chosen CUSUM settings: drift 0.05, threshold 6.0, replay
+
+- The tuning grid (`app/tune_cusum.py`) runs 18 combinations: drift `0.02`, `0.05`, `0.10`; threshold `3`, `4`, `6`; reset mode `plain`, `replay`. It uses validation seeds 1000 to 1004, 2000 payments per run, and the same no-CUSUM baseline as every combination.
+- Selection requires stable full-run loss of at most 0.25 percentage points versus the no-CUSUM baseline, then prefers the highest disruption full-run controllable success. The chosen row (`drift=0.05`, `threshold=6`, `reset_mode=replay`) reported stable full 90.99% (delta `-0.00 pp`), disruption full 86.89% (`+1.98 pp`, 5/5 wins), `0.20` false down alarms per stable run, detection delay `102.40` payments and `0/15` missed events.
+- These values were written to `config/cusum_config.py` and fixed before the evaluation-seed benchmark; they were not changed after seeing evaluation results.
+
+## 38. CUSUM seed separation and baseline equality
+
+- Tuning uses validation seeds 1000 to 1004; the final CUSUM benchmark uses evaluation seeds 42 to 51, disjoint from the validation seeds and their derived training seeds. The ML model is trained once per evaluation seed with `training_seed_for(seed)` and never sees evaluation payments.
+- `app/benchmark_cusum.py` shares the evaluation seeds, payment stream, scenarios, training seed derivation and per-seed evaluation path with `app/benchmark_bandit.py`. Baselines come from `benchmark_bandit._evaluate_seed`, so `ml_bandit` matches `app.benchmark_bandit` exactly: all 8 metric pairs and the full `ml_bandit` summary dictionaries were equal across both scenarios and all 10 seeds.
+- The chosen CUSUM settings stay fixed for the final benchmark; evaluation seeds are not used to retune them.

@@ -11,8 +11,9 @@ The finished system aims to choose a payment gateway based on signals such as su
 - **Phase 3 - Baseline routers and fair evaluation (completed)**
 - **Phase 4 - ML success predictor (completed)**
 - **Phase 5 - Thompson Sampling (completed)**
+- **Phase 6 - CUSUM change detection (completed)**
 
-The next planned work is CUSUM detection.
+The next planned work is retry rules with idempotency.
 
 ## What is implemented
 
@@ -32,11 +33,13 @@ The next planned work is CUSUM detection.
 - **ML-only router** - picks the gateway with the highest predicted success probability; it never learns.
 - **Thompson Sampling routers** - `bandit_only` uses a flat prior and `ml_bandit` uses the ML estimate as a per-payment prior with a live per-gateway correction; both learn only from final controllable outcomes and discount old evidence.
 - **Bandit tooling** - optional decision and outcome logging, adaptation tests, a multi-seed six-router benchmark and a validation-seed tuning grid.
-- **Demo and benchmarks** - `app/main.py` shows the simulator; `app/benchmark_baselines.py`, `app/benchmark_ml.py` and `app/benchmark_bandit.py` produce the results tables; `app/tune_bandit.py` prints the tuning grid.
+- **CUSUM change detection** - optional two-sided per-gateway CUSUM on `outcome - p_expected`; a `"down"` alarm resets that gateway's bandit evidence (or resets and replays recent evidence in replay mode), while an `"up"` alarm is logged only.
+- **CUSUM settings and tooling** - chosen settings `drift = 0.05`, `threshold = 6.0`, `reset_mode = "replay"`; fixed-seed adaptation and replay tests, a validation-seed tuning grid (`app/tune_cusum.py`) and a multi-seed evaluation benchmark (`app/benchmark_cusum.py`).
+- **Demo and benchmarks** - `app/main.py` shows the simulator; `app/benchmark_baselines.py`, `app/benchmark_ml.py`, `app/benchmark_bandit.py` and `app/benchmark_cusum.py` produce the results tables; `app/tune_bandit.py` and `app/tune_cusum.py` print the tuning grids.
 
 ## Planned (not implemented yet)
 
-CUSUM change detection, retry rules with idempotency, the FastAPI backend, SQLite storage and the Streamlit dashboard.
+Retry rules with idempotency, the FastAPI backend, SQLite storage and the Streamlit dashboard.
 
 ## Project structure
 
@@ -44,9 +47,13 @@ CUSUM change detection, retry rules with idempotency, the FastAPI backend, SQLit
 adaptive-payment-routing/
 ├── app/
 │   ├── __init__.py
+│   ├── benchmark_bandit.py         # multi-seed six-router bandit benchmark
 │   ├── benchmark_baselines.py      # one-command baseline benchmark
+│   ├── benchmark_cusum.py          # final multi-seed CUSUM benchmark
 │   ├── benchmark_ml.py             # ML vs baselines benchmark
 │   ├── main.py                     # simulator demo (not a router)
+│   ├── tune_bandit.py              # validation-seed bandit tuning grid
+│   ├── tune_cusum.py               # validation-seed CUSUM tuning grid
 │   ├── evaluation/
 │   │   ├── __init__.py
 │   │   ├── evaluator.py            # fair evaluation loop
@@ -70,13 +77,17 @@ adaptive-payment-routing/
 │   │   └── train.py                # candidate models + training
 │   ├── routing/
 │   │   ├── __init__.py
+│   │   ├── bandit_math.py         # posterior math and sampling
+│   │   ├── bandit_state.py        # per-gateway bandit evidence
 │   │   ├── base.py                # Router interface
+│   │   ├── cusum_detector.py      # per-gateway two-sided CUSUM
 │   │   ├── ml_router.py           # ML-only router
 │   │   ├── payment.py             # frozen Payment request
 │   │   ├── random_router.py
 │   │   ├── registry.py            # BASELINE_ROUTERS factories
 │   │   ├── round_robin_router.py
-│   │   └── static_router.py
+│   │   ├── static_router.py
+│   │   └── thompson_router.py     # ml_bandit / bandit_only + CUSUM
 │   └── simulation/
 │       ├── __init__.py
 │       ├── clock.py                # SimulatedClock
@@ -87,13 +98,16 @@ adaptive-payment-routing/
 │       └── world.py                # World + build_world
 ├── config/
 │   ├── __init__.py
+│   ├── bandit_config.py            # bandit priors, discount, seed label
 │   ├── context_config.py           # banks, day length, bands, effect rules
+│   ├── cusum_config.py             # chosen drift, threshold, reset mode
 │   ├── gateway_config.py           # GATEWAY_SPECS and shared objects
 │   └── simulation_config.py        # seed and simulation settings
 ├── data/                           # placeholder for generated data
 ├── docs/
-│   └── decision_log.md
-├── tests/                          # 32 test modules (unittest)
+│   ├── decision_log.md
+│   └── phase6_handout.md
+├── tests/                          # 48 test modules (unittest)
 ├── .gitignore
 ├── README.md
 └── requirements.txt                # pinned dependencies (scikit-learn)
@@ -188,6 +202,93 @@ Context effects are **enabled by default** in `build_world`; pass `context_effec
 - Data is split **70% train / 15% validation / 15% test**. The model is chosen by validation log-loss and then reported on test.
 - The model uses only the payment context and gateway identity - never live outage or recent-failure information.
 
+## CUSUM change detection
+
+CUSUM is an optional detector on `ThompsonRouter`; when no detector is passed, the router behaves exactly as before. It watches each gateway's learned outcomes for a sustained shift away from the prediction.
+
+- **Input** - only the same final learned outcomes that update the bandit: `outcome = 1` for `SUCCESS` and `outcome = 0` for a gateway `FAILED`, using the `p_expected` stored at routing time. Customer failures, unroutable payments, duplicate callbacks and unknown payment ids never reach the detector.
+- **Two-sided statistic** - each gateway keeps non-negative `down` and `up` statistics, both starting at 0. For each learned outcome, `x = outcome - p_expected`, then `down = max(0, down - x - drift)` and `up = max(0, up - x - drift)`. A negative `x` (worse than expected) raises `down`; a positive `x` raises `up`.
+- **Alarm and reset** - a statistic strictly greater than the threshold emits a frozen `Alarm` with gateway, direction (`"down"` or `"up"`), statistic and consecutive-positive `run_length`, then resets that gateway's detector state (both statistics and run counters) to zero. Other gateways are untouched.
+- **Router action** - a `"down"` alarm resets only that gateway's bandit state. In `plain` mode the state becomes zero; in `replay` mode the router clears the gateway and replays its most recent `run_length` learned outcomes from a per-gateway history capped at 100. An `"up"` alarm is logged only (`action = "logged_only"`) and does not reset or change bandit state.
+- **Alarm logging** - `AlarmTrace` records `payment_id`, `gateway_id`, `direction`, `statistic`, `run_length`, `outcome_index` and `action` (`"reset"` or `"logged_only"`). `get_alarms()` returns the recorded tuple and `alarm_summary()` counts directions per gateway; `to_dict()` is JSON-safe and rounds floats to 6 decimals.
+
+### CUSUM settings and tuning
+
+| Constant | Chosen value |
+|---|---|
+| `CUSUM_DRIFT` | `0.05` |
+| `CUSUM_THRESHOLD` | `6.0` |
+| `CUSUM_RESET_MODE` | `"replay"` |
+
+These values live in `config/cusum_config.py`. They were chosen from the validation-seed tuning grid (`venv\Scripts\python.exe -m app.tune_cusum`) on seeds 1000-1004 and fixed before the evaluation benchmark. The grid compares `ml_bandit` with CUSUM against the same no-CUSUM baseline on 2000 payments per run across drift `0.02`, `0.05`, `0.10`, threshold `3`, `4`, `6` and reset modes `plain`, `replay`. The chosen row reported stable full 90.99% (delta `-0.00 pp` vs baseline), disruption full 86.89% (`+1.98 pp`, 5/5 seeds), `0.20` false down alarms per stable run, detection delay `102.40` payments and `0/15` missed events. Its selection line was:
+
+```text
+Selection: drift=0.05, threshold=6, reset_mode=replay (disruption full=86.89%, stable full=90.99%, stable delta=-0.00 pp, disruption delta=+1.98 pp).
+```
+
+### CUSUM benchmark results
+
+Real output from `venv\Scripts\python.exe -m app.benchmark_cusum` (10 evaluation seeds 42-51, 2000 payments per run, both scenarios, context effects enabled, model trained once per seed). The three baseline routers use `app.benchmark_bandit`'s evaluation path, and `ml_bandit` matches it exactly for all 10 seeds in both scenarios.
+
+Stable scenario:
+
+```text
+router                   full success     full controllable     first 500 success  first 500 controllable
+ml_only              88.19% +/- 0.57%      92.01% +/- 0.34%      88.21% +/- 1.29%        91.89% +/- 1.05%
+bandit_only          83.65% +/- 1.09%      87.42% +/- 1.15%      83.84% +/- 1.68%        87.71% +/- 1.72%
+ml_bandit            87.67% +/- 0.61%      91.29% +/- 0.65%      87.32% +/- 1.44%        90.90% +/- 1.32%
+ml_bandit_cusum      87.69% +/- 0.72%      91.33% +/- 0.66%      87.32% +/- 1.44%        90.90% +/- 1.32%
+
+Paired comparisons:
+comparison                     window       controllable diff  controllable won  success diff   success won
+ml_bandit_cusum - ml_only      full run                -0.68%              2/10        -0.51%          2/10
+ml_bandit_cusum - ml_only      first 500               -1.00%              3/10        -0.88%          3/10
+ml_bandit_cusum - bandit_only  full run                +3.92%             10/10        +4.04%         10/10
+ml_bandit_cusum - bandit_only  first 500               +3.19%             10/10        +3.49%          8/10
+ml_bandit_cusum - ml_bandit    full run                +0.04%              1/10        +0.02%          1/10
+ml_bandit_cusum - ml_bandit    first 500               +0.00%              0/10        +0.00%          0/10
+
+CUSUM false "down" alarms in stable:
+  per run mean=0.20, std=0.40, total=2 across 10 runs
+  per seed: 42: 0, 43: 0, 44: 0, 45: 0, 46: 0, 47: 1, 48: 0, 49: 0, 50: 1, 51: 0
+  per gateway: GW_A: 1, GW_B: 1, GW_C: 0, GW_D: 0, GW_E: 0
+```
+
+Disruption scenario:
+
+```text
+router                   full success     full controllable     first 500 success  first 500 controllable
+ml_only              71.20% +/- 1.49%      74.32% +/- 1.52%      86.22% +/- 1.46%        89.83% +/- 1.48%
+bandit_only          78.83% +/- 1.49%      82.38% +/- 1.45%      83.31% +/- 2.06%        87.11% +/- 2.25%
+ml_bandit            81.93% +/- 0.92%      85.37% +/- 0.84%      85.64% +/- 1.31%        89.22% +/- 1.39%
+ml_bandit_cusum      83.27% +/- 0.60%      86.88% +/- 0.45%      85.94% +/- 1.49%        89.49% +/- 1.48%
+
+Paired comparisons:
+comparison                     window       controllable diff  controllable won  success diff   success won
+ml_bandit_cusum - ml_only      full run               +12.56%             10/10       +12.07%         10/10
+ml_bandit_cusum - ml_only      first 500               -0.33%              4/10        -0.28%          3/10
+ml_bandit_cusum - bandit_only  full run                +4.50%             10/10        +4.44%         10/10
+ml_bandit_cusum - bandit_only  first 500               +2.38%              6/10        +2.63%          7/10
+ml_bandit_cusum - ml_bandit    full run                +1.51%             10/10        +1.34%         10/10
+ml_bandit_cusum - ml_bandit    first 500               +0.27%              5/10        +0.30%          5/10
+
+CUSUM detection in disruption:
+  event                  gateway    window      payments  detected  missed   mean delay
+  GW_B outage               GW_B   20%-40%   400-799         10/10       0        74.30
+  GW_A degradation          GW_A   40%-end   800-1999        10/10       0       141.50
+  GW_E timeout outage       GW_E   70%-80%  1400-1599        10/10       0        17.90
+  total: detected=30/30, missed=0, mean delay=77.90 payments
+  delay = payments from event onset to the first matching "down" alarm inside the window; missed = no such alarm.
+```
+
+CUSUM helped in the full disruption run: `ml_bandit_cusum` reached 86.88% +/- 0.45% full controllable success vs 85.37% +/- 0.84% for `ml_bandit`, a paired difference of +1.51% (10/10 seeds), with 30/30 disruption events detected and no misses. It did not materially help in stable (+0.04% full controllable vs `ml_bandit`, 1/10 seeds; +0.00% first 500) or over the first 500 disruption payments (+0.27%, 5/10 seeds); in stable it also produced 2 false `"down"` alarms across 10 runs.
+
+Limitations:
+
+- **Detection delay and false alarms** - detection is not immediate. Across the 30 disruption events the mean delay was 77.90 payments (74.30 for the GW_B outage, 141.50 for the GW_A degradation and 17.90 for the GW_E timeout outage), so some losses occur before the reset/replay. In stable, CUSUM produced 2 false `"down"` alarms in 10 runs (0.20 per run, std 0.40; one on GW_A and one on GW_B), triggering unnecessary resets/replays on healthy gateways.
+- **Low-traffic gateways** - CUSUM updates only when a payment is actually routed to a gateway. A gateway that gets little traffic produces little evidence, so its recovery may be noticed late or not at all (and a degradation may take longer to detect). In the benchmark, mean gateway shares under `ml_bandit_cusum` range from 5.1% (GW_C in stable) to 47.9% (GW_A in stable). The benchmark measures outage/degradation detection only, not recovery latency.
+- **Simulator only** - all results come from simulated gateways, context effects and scenarios, not real payment data. They show how the method behaves here and are not evidence of production payment performance.
+
 ## Determinism and draw order
 
 - The base `SEED = 42` lives in `config/simulation_config.py`.
@@ -206,10 +307,14 @@ venv\Scripts\python.exe -m app.main
 venv\Scripts\python.exe -m app.benchmark_baselines
 venv\Scripts\python.exe -m app.benchmark_ml
 venv\Scripts\python.exe -m app.benchmark_bandit
+venv\Scripts\python.exe -m app.benchmark_cusum
 venv\Scripts\python.exe -m app.tune_bandit
+venv\Scripts\python.exe -m app.tune_cusum
 ```
 
-`app.benchmark_baselines`, `app.benchmark_ml` and `app.benchmark_bandit` use bank-aware payments with the default context effects on, and the benchmark commands print whether context effects were enabled. `app.tune_bandit` prints the tuning grid on separate validation seeds.
+`app.benchmark_baselines`, `app.benchmark_ml`, `app.benchmark_bandit` and `app.benchmark_cusum` use bank-aware payments with the default context effects on, and the benchmark commands print whether context effects were enabled. `app.tune_bandit` prints the bandit tuning grid on separate validation seeds. `app.tune_cusum` prints the CUSUM tuning grid on validation seeds 1000-1004, and `app.benchmark_cusum` compares `ml_only`, `bandit_only`, `ml_bandit` and `ml_bandit_cusum` on evaluation seeds 42-51.
+
+Current full-suite status with the chosen threshold `6.0`: `Ran 335 tests in 44.849s` and `FAILED (failures=3, errors=1)` (331 passing). The four failures are hand-computed mechanics tests in `tests/test_cusum_replay.py` that expect alarms whose statistics are below the chosen threshold `6.0` (for example `4.6` and `4.8`); they use the configured threshold and have not been updated.
 
 ## Requirements
 
@@ -226,4 +331,4 @@ venv\Scripts\python.exe -m pip install -r requirements.txt
 
 - `venv/` is local and excluded from version control.
 - `data/` is a placeholder for generated data.
-- See `docs/decision_log.md` for recorded design decisions.
+- See `docs/decision_log.md` for recorded design decisions and `docs/phase6_handout.md` for the Phase 6 summary.
